@@ -20,7 +20,7 @@ import httpx
 from app.config import settings
 
 FROM_ADDRESS = "ordini@romafiorita.com"  # display "Roma Fiorita"
-REPLY_TO = "info@romafiorita.com"
+REPLY_TO = "ciao@romafiorita.com"
 _RESEND_URL = "https://api.resend.com/emails"
 _log = logging.getLogger("romafiorita.email")
 
