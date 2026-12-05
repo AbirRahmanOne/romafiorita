@@ -28,11 +28,12 @@ app/api/system.py  unversioned infra: /healthz, /readyz, /health (deprecated)
 app/api/v1/        router tree: admin/ (auth, catalog, orders), public/ (catalog,
                    delivery, cart, checkout, orders)
 app/deps.py        auth deps: current_staff, require_roles, csrf_protect
-app/repositories/  DB access (catalog, orders, slots)
+app/repositories/  DB access (catalog, orders, areas, slots = per-shift capacity)
 alembic/           async migrations (initial schema committed under versions/)
 scripts/export_openapi.py   dump openapi.json (TS client source)
+scripts/create_owner.py     first OWNER from BOOTSTRAP_OWNER_* env (Render pre-deploy)
 openapi.json       committed contract snapshot (test_openapi_snapshot guards drift)
-seed.py            sample products + Rome zone + slot rule
+seed.py            sample products + add-ons (delivery areas come from migration d4f6b8c0e2a4)
 tests/             pytest; SQLite by default, Postgres if TEST_DATABASE_URL is set
 .github/workflows/ci.yml   lint, typecheck, PG-backed tests, migration round-trip, pip-audit
 ```
@@ -43,10 +44,16 @@ tests/             pytest; SQLite by default, Postgres if TEST_DATABASE_URL is s
 - Catalog (public, `?locale=it|en`): `GET /v1/catalog/products` (filter `occasion`,
   `category`) · `/products/{slug}` · `/occasions` · `/addons`. Tiered variants
   (STANDARD/PREMIUM/LUXURY); variant `id` is the opaque `sku`.
-- Delivery: `GET /v1/delivery/check?postcode=&date=` · `/v1/delivery/slots` — zones by CAP
-  (Rome 00118–00199), 15-min slots 07:00–23:45 Europe/Rome, fees window 500 / exact 900.
+- Delivery (Rome only): `GET /v1/delivery/areas` (active areas, display order) ·
+  `GET /v1/delivery/availability?date=` (MORNING/EVENING shifts + midnight: fee, available,
+  full, order_by). Types: `standard` (date + shift) and `midnight` (00:00 at the start of
+  the date). Rules in `app/domain/delivery.py`; see skill `checkout-and-delivery-rules`.
+- Admin delivery areas (OWNER/MANAGER + CSRF): `GET/POST /v1/admin/delivery-areas` ·
+  `PATCH/DELETE /{id}`. Shift times/prices/capacity, midnight fee/cap, cut-off and blocked
+  dates live in `/v1/admin/settings` → `delivery`, `cutoffs`, `blocked_dates`.
 - Cart: `POST /v1/cart/quote` — server-side totals from IDs only; never trust client prices.
-- Checkout: `POST /v1/checkout` — books a slot (race-safe), creates the order, authorises
+- Checkout: `POST /v1/checkout` — validates area + type + date + shift + cut-off, books a
+  place in the shift / midnight run (race-safe), creates the order, authorises
   payment (mock), returns `client_secret` + tracking `token`. Manual capture.
 - Tracking: `GET /v1/orders/track/{token}` — public-safe (no sender email / payment).
 - Admin orders: `GET /v1/admin/orders` (filter `status`, `q`) · `/{id}` ·
@@ -107,9 +114,11 @@ tests/             pytest; SQLite by default, Postgres if TEST_DATABASE_URL is s
 
 ## Rules
 
-- **Money = integer cents**, currency EUR. **No live Stripe yet** — all payments go through
-  the `PaymentProvider` interface with `MockPaymentProvider` (ADR 0002). A real
-  `StripeProvider` + `/v1/webhooks/stripe` is a drop-in later.
+- **Money = integer cents**, currency EUR. Payments go through the `PaymentProvider`
+  interface: `StripeProvider` when `STRIPE_SECRET_KEY` is set, else `MockPaymentProvider`
+  (ADR 0002; tests always force the mock). With Stripe the order stays PENDING_PAYMENT until
+  the signed webhook `POST /webhooks/stripe` (idempotent via `stripe_events`) says so —
+  `app/services/payment_events.py`. Local: `stripe listen --forward-to localhost:8000/webhooks/stripe`.
 - Store timestamps **UTC** (timezone-aware); convert to `Europe/Rome` in the service layer.
 - Settings via `app/config.py`; keep `.env.example` current. **No secrets in git.**
 - CORS allowlist is in settings (storefront + admin + localhost).
