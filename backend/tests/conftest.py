@@ -5,6 +5,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -72,11 +73,20 @@ def _make_engine() -> AsyncEngine:
     )
 
 
+async def _fresh_schema(conn: AsyncConnection) -> None:
+    """Empty schema for each test. On Postgres the DB outlives the test: CI runs the
+    migrations first (they seed delivery areas) and a test that fails during setup
+    never reaches teardown, so drop whatever is there before creating."""
+    if TEST_DATABASE_URL:
+        await conn.run_sync(Base.metadata.drop_all)
+    await conn.run_sync(Base.metadata.create_all)
+
+
 @pytest_asyncio.fixture
 async def client() -> AsyncGenerator[AsyncClient, None]:
     engine = _make_engine()
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await _fresh_schema(conn)
 
     TestSession = async_sessionmaker(engine, expire_on_commit=False)
     async with TestSession() as session:
@@ -177,7 +187,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     """Raw session (fresh schema, no seed) for repository/domain tests."""
     engine = _make_engine()
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await _fresh_schema(conn)
     maker = async_sessionmaker(engine, expire_on_commit=False)
     async with maker() as session:
         yield session
