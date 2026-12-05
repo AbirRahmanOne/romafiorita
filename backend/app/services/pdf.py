@@ -15,9 +15,7 @@ from fpdf.enums import XPos, YPos
 from app.models import PaymentRequest
 
 # Business identity placeholders (nullable in settings until the client supplies).
-_BUSINESS = (
-    "Roma Fiorita · [legal name] · [Rome address] · P.IVA [n/a] · tel [phone]"
-)
+_BUSINESS = "Roma Fiorita · [legal name] · [Rome address] · P.IVA [n/a] · tel [phone]"
 
 
 def _s(text: str) -> str:

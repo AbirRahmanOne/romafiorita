@@ -1,20 +1,22 @@
 """Seed sample Roma Fiorita data. Run: python seed.py (after migrations)."""
 
 import asyncio
-from datetime import time
 
 from sqlalchemy import select
 
 from app.db import get_sessionmaker
 from app.models import (
     AddOn,
-    DeliveryType,
-    DeliveryZone,
     Product,
     ProductTier,
     ProductVariant,
-    TimeSlotRule,
 )
+
+
+def _photo(unsplash_id: str) -> str:
+    # Sample photo so storefront, admin and emails all show the same picture.
+    # Replace with real workshop photos via admin → Products.
+    return f"https://images.unsplash.com/{unsplash_id}?w=400&h=500&fit=crop&q=75&auto=format"
 
 
 def _tiers(slug: str, premium_cents: int) -> list[ProductVariant]:
@@ -52,6 +54,7 @@ async def seed() -> None:
                     subtitle_en="A classic bouquet of fresh roses.",
                     occasion="love",
                     category="Roses",
+                    images=[_photo("photo-1572454591674-2739f30d8c40")],
                     variants=_tiers("rose-di-roma", 4900),
                 ),
                 Product(
@@ -62,43 +65,37 @@ async def seed() -> None:
                     subtitle_en="A colourful seasonal arrangement.",
                     occasion="birthday",
                     category="Seasonal",
+                    images=[_photo("photo-1522673607200-164d1b6ce486")],
                     variants=_tiers("primavera-romana", 3900),
                 ),
             ]
         )
         session.add_all(
             [
-                AddOn(code="card", name_it="Biglietto scritto a mano",
-                      name_en="Handwritten card", price_cents=0),
-                AddOn(code="chocolates", name_it="Scatola di cioccolatini",
-                      name_en="Box of chocolates", price_cents=1200),
-                AddOn(code="vase", name_it="Vaso di vetro",
-                      name_en="Glass vase", price_cents=1800),
+                AddOn(
+                    code="card",
+                    name_it="Biglietto scritto a mano",
+                    name_en="Handwritten card",
+                    price_cents=0,
+                ),
+                AddOn(
+                    code="chocolates",
+                    name_it="Scatola di cioccolatini",
+                    name_en="Box of chocolates",
+                    price_cents=1200,
+                ),
+                AddOn(
+                    code="vase",
+                    name_it="Vaso di vetro",
+                    name_en="Glass vase",
+                    price_cents=1800,
+                ),
             ]
         )
 
-        # Rome own-rider zone (CAP 001xx) + default slot rule.
-        session.add(
-            DeliveryZone(
-                name="Roma",
-                cap_prefix="001",
-                delivery_type=DeliveryType.ROME_SAME_DAY,
-            )
-        )
-        session.add(
-            TimeSlotRule(
-                delivery_type=DeliveryType.ROME_EXACT,
-                step_minutes=15,
-                capacity_per_rider=1,
-                cutoff_time=time(14, 0),  # placeholder [14:00]
-                exact_min_notice_minutes=180,  # placeholder [3h]
-                window_fee_cents=500,  # placeholder €[X]
-                exact_fee_cents=900,  # placeholder €[Y]
-            )
-        )
-
         await session.commit()
-        print("Seeded sample products, add-ons, Rome zone and slot rule.")
+        # Delivery areas are seeded by migration d4f6b8c0e2a4.
+        print("Seeded sample products and add-ons.")
 
 
 if __name__ == "__main__":

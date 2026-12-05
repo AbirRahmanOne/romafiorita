@@ -6,9 +6,7 @@ PAYMENTS = "/v1/admin/payments"
 ORDERS = "/v1/admin/orders"
 
 
-async def _checkout_and_order_id(
-    client: AsyncClient, body: dict
-) -> tuple[str, int]:
+async def _checkout_and_order_id(client: AsyncClient, body: dict) -> tuple[str, int]:
     co = (await client.post("/v1/checkout", json=body)).json()
     listing = (await client.get(ORDERS)).json()
     oid = next(o["id"] for o in listing["items"] if o["number"] == co["order_number"])

@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.http_cache import cache_or_304
 from app.db import get_session
+from app.integrations.r2 import signed_media_url
 from app.models import Product, ProductVariant
 from app.repositories import catalog as repo
 from app.schemas import (
@@ -46,7 +47,7 @@ def serialize_variant(v: ProductVariant) -> VariantRead:
         price_cents=v.price_cents,
         description_it=v.description_it,
         description_en=v.description_en,
-        images=v.images or [],
+        images=[signed_media_url(u) for u in v.images or []],
         active=v.is_active,
         is_default=v.is_default,
         same_day=v.same_day,
@@ -61,8 +62,9 @@ def serialize_product(p: Product, locale: str) -> ProductRead:
         subtitle=_loc(p.subtitle_it, p.subtitle_en, locale) or None,
         occasion=p.occasion,
         category=p.category,
+        flower_type=p.flower_type,
         tags=p.tags or [],
-        images=p.images or [],
+        images=[signed_media_url(u) for u in p.images or []],
         variants=[serialize_variant(v) for v in p.variants if v.is_active],
     )
 
@@ -75,19 +77,18 @@ async def list_products(
     response: Response,
     occasion: str | None = Query(default=None),
     category: str | None = Query(default=None),
+    flower_type: str | None = Query(default=None),
     locale: Locale = Query(default="it"),
     session: AsyncSession = Depends(get_session),
 ) -> ProductListResponse | Response:
-    products = await repo.list_products(session, occasion=occasion, category=category)
-    result = ProductListResponse(
-        items=[serialize_product(p, locale) for p in products]
+    products = await repo.list_products(
+        session, occasion=occasion, category=category, flower_type=flower_type
     )
+    result = ProductListResponse(items=[serialize_product(p, locale) for p in products])
     return cache_or_304(request, response, result) or result
 
 
-@router.get(
-    "/products/{slug}", response_model=ProductRead, operation_id="getProduct"
-)
+@router.get("/products/{slug}", response_model=ProductRead, operation_id="getProduct")
 async def get_product(
     slug: str,
     request: Request,

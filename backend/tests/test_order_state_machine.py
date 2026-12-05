@@ -8,8 +8,18 @@ def test_accept_captures() -> None:
     r = resolve(
         "accept", current=OrderStatus.NEW, role=StaffRole.OWNER, has_photo=False
     )
-    assert r.target is OrderStatus.ACCEPTED
+    assert r.target is OrderStatus.APPROVED  # NEW → APPROVED, no photo gate
     assert r.effect is PaymentEffect.CAPTURE
+
+
+def test_legacy_photo_states_can_still_be_dispatched() -> None:
+    for state in (
+        OrderStatus.ACCEPTED,
+        OrderStatus.AWAITING_PHOTO,
+        OrderStatus.PHOTO_SENT,
+    ):
+        r = resolve("dispatch", current=state, role=StaffRole.OWNER, has_photo=False)
+        assert r.target is OrderStatus.OUT_FOR_DELIVERY
 
 
 def test_decline_cancels() -> None:

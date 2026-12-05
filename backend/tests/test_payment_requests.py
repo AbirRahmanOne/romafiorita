@@ -128,9 +128,7 @@ async def test_cancel_blocks_payment(
     client, h = owner
     created = await _create(client, h)
     token, pr_id = created["token"], created["id"]
-    assert (
-        await client.post(f"{ADMIN}/{pr_id}/cancel", headers=h)
-    ).status_code == 200
+    assert (await client.post(f"{ADMIN}/{pr_id}/cancel", headers=h)).status_code == 200
     resp = await client.post(f"/v1/pay/{token}/intent")
     assert resp.status_code == 409
 

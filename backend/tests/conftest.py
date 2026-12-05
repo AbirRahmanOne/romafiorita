@@ -18,12 +18,14 @@ from app.main import app
 from app.models import (
     AddOn,
     Base,
+    DeliveryArea,
     Product,
     ProductTier,
     ProductVariant,
     Staff,
     StaffRole,
 )
+from app.payments import MockPaymentProvider, get_payment_provider
 
 OWNER_EMAIL = "owner@romafiorita.com"
 FLORIST_EMAIL = "florist@romafiorita.com"
@@ -49,6 +51,7 @@ def _tiers(slug: str, premium_cents: int) -> list[ProductVariant]:
         )
         for tier, cents, is_default in spec
     ]
+
 
 # Default to in-memory SQLite so local runs need no DB. CI sets
 # TEST_DATABASE_URL to a real Postgres 16 to catch Postgres-only behaviour
@@ -103,10 +106,20 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
                     is_active=False,
                     variants=_tiers("nascosto", 1000),
                 ),
-                AddOn(code="card", name_it="Biglietto", name_en="Card", price_cents=0),
-                AddOn(
-                    code="vase", name_it="Vaso", name_en="Vase", price_cents=1800
+                DeliveryArea(slug="eur", name_it="EUR", name_en="EUR", sort_order=10),
+                # Has a CAP list → the recipient CAP must be in it.
+                DeliveryArea(
+                    slug="parioli",
+                    name_it="Parioli",
+                    name_en="Parioli",
+                    sort_order=20,
+                    postcodes=["00197"],
                 ),
+                DeliveryArea(
+                    slug="chiuso", name_it="Chiuso", name_en="Closed", active=False
+                ),
+                AddOn(code="card", name_it="Biglietto", name_en="Card", price_cents=0),
+                AddOn(code="vase", name_it="Vaso", name_en="Vase", price_cents=1800),
                 Staff(
                     email=OWNER_EMAIL,
                     hashed_password=hash_password(PASSWORD),
@@ -128,6 +141,9 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
             yield session
 
     app.dependency_overrides[get_session] = override_get_session
+    # Never hit real Stripe from tests, whatever STRIPE_SECRET_KEY is in .env.
+    mock_provider = MockPaymentProvider()
+    app.dependency_overrides[get_payment_provider] = lambda: mock_provider
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
@@ -165,20 +181,30 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     maker = async_sessionmaker(engine, expire_on_commit=False)
     async with maker() as session:
         yield session
+    if TEST_DATABASE_URL:  # Postgres persists between tests — don't leak rows
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
+
+
+FUTURE = "2027-06-15"  # a Tuesday, far from any cut-off
 
 
 def _checkout_body(
     *,
     variant_id: str = "rose-di-roma-premium",
     delivery_type: str = "standard",
-    slot: str | None = None,
+    shift: str | None = "MORNING",
+    day: str = FUTURE,
+    area: str = "eur",
     cap: str = "00144",
     quantity: int = 1,
 ) -> dict:
     body: dict = {
         "items": [{"variant_id": variant_id, "quantity": quantity}],
+        "area": area,
         "delivery_type": delivery_type,
+        "delivery_date": day,
         "sender": {"name": "Sam Sender", "email": "sam@example.com", "locale": "en"},
         "recipient": {
             "name": "Rita Recipient",
@@ -187,8 +213,8 @@ def _checkout_body(
             "city": "Roma",
         },
     }
-    if slot:
-        body["delivery_slot"] = slot
+    if shift and delivery_type == "standard":
+        body["delivery_shift"] = shift
     return body
 
 

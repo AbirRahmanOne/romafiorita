@@ -12,12 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import ids
 from app.domain import delivery
+from app.domain.delivery import DeliveryTypeCode, Shift
 from app.domain.pricing import Quote, QuoteLine, compute_quote
 from app.models import (
+    AddOn,
     Customer,
     DeliveryType,
     Order,
-    OrderEvent,
     OrderItem,
     OrderStatus,
     Payment,
@@ -25,21 +26,23 @@ from app.models import (
     ProductVariant,
     Recipient,
 )
-from app.notifications.service import notify_order
-from app.notifications.templates import NotificationKind
 from app.payments import PaymentIntent, PaymentProvider
+from app.repositories import areas as area_repo
 from app.repositories import catalog as catalog_repo
 from app.repositories import slots as slot_repo
 from app.schemas import CheckoutRequest
+from app.services import settings as settings_svc
+from app.services.payment_events import after_authorized, apply_authorized
 
 _DELIVERY_TYPE = {
-    "standard": DeliveryType.ROME_SAME_DAY,
-    "window": DeliveryType.ROME_WINDOW,
-    "exact": DeliveryType.ROME_EXACT,
-    "courier": DeliveryType.NATIONAL_COURIER,
+    DeliveryTypeCode.STANDARD: DeliveryType.STANDARD,
+    DeliveryTypeCode.MIDNIGHT: DeliveryType.EXACT_MIDNIGHT,
 }
-_ROME_TYPES = {"standard", "window", "exact"}
-_SLOTTED_TYPES = {"window", "exact"}
+_MESSAGES = {
+    "shift_required": ("Standard delivery needs a Morning or Evening shift.", 422),
+    "date_unavailable": ("That delivery date is closed.", 409),
+    "cutoff_passed": ("Too late to order for that delivery.", 409),
+}
 
 
 class CheckoutError(Exception):
@@ -51,25 +54,40 @@ class CheckoutError(Exception):
 
 
 async def create_checkout(
-    session: AsyncSession, provider: PaymentProvider, data: CheckoutRequest
+    session: AsyncSession,
+    provider: PaymentProvider,
+    data: CheckoutRequest,
+    account: Customer | None = None,
 ) -> tuple[Order, str, PaymentIntent]:
-    zone = delivery.zone_for(data.recipient.cap)
-    if zone is None:
-        raise CheckoutError("invalid_postcode", "Not a valid Italian CAP.")
-
-    dtype = data.delivery_type
-    is_rome_type = dtype in _ROME_TYPES
-    if (zone is delivery.Zone.ROME) != is_rome_type:
+    area = await area_repo.get_active(session, data.area)
+    if area is None:
+        raise CheckoutError("area_unavailable", "We don't deliver to that area.")
+    if not delivery.cap_in_area(data.recipient.cap, area.postcodes):
         raise CheckoutError(
-            "invalid_delivery_type", f"{dtype} not available for zone {zone.value}."
+            "postcode_not_in_area", "That postcode isn't in the chosen area."
         )
+
+    now = datetime.now(UTC)
+    dtype = DeliveryTypeCode(data.delivery_type)
+    shift = (
+        Shift(data.delivery_shift)
+        if dtype is DeliveryTypeCode.STANDARD and data.delivery_shift
+        else None
+    )
+    day = data.delivery_date
+    cfg = settings_svc.delivery_config(await settings_svc.get_settings(session))
+    reason = delivery.unavailable_reason(cfg, dtype, day, shift, now)
+    if reason:
+        message, status = _MESSAGES[reason]
+        raise CheckoutError(reason, message, status)
 
     # Resolve prices + snapshots server-side.
     variants = await catalog_repo.active_variants_by_sku(
         session, [i.variant_id for i in data.items]
     )
     codes = {c for item in data.items for c in item.addons}
-    addon_prices = await catalog_repo.addon_prices_by_code(session, list(codes))
+    addons = await catalog_repo.active_addons_by_code(session, list(codes))
+    addon_prices = {code: a.price_cents for code, a in addons.items()}
 
     lines: list[QuoteLine] = []
     for item in data.items:
@@ -86,26 +104,31 @@ async def create_checkout(
                 addon_prices_cents=[addon_prices[c] for c in item.addons],
             )
         )
-    quote = compute_quote(lines, dtype)
+    quote = compute_quote(lines, *delivery.fees(cfg, dtype, shift))
 
-    # Book a slot for timed Rome deliveries (race-safe).
-    slot_start: datetime | None = None
-    slot_end: datetime | None = None
-    delivery_date = datetime.now(delivery.ROME_TZ).date()
-    if dtype in _SLOTTED_TYPES:
-        if not data.delivery_slot:
-            raise CheckoutError("slot_required", f"{dtype} needs a delivery slot.")
-        slot_start = _parse_slot(data.delivery_slot)
-        slot_end = slot_start + delivery.SLOT_STEP
-        delivery_date = slot_start.astimezone(delivery.ROME_TZ).date()
-        booked = await slot_repo.book_slot(
-            session, delivery_date, slot_start, delivery.SLOT_CAPACITY
-        )
-        if not booked:
-            raise CheckoutError("slot_unavailable", "That slot is full.", 409)
+    # Take a place in the shift / midnight run (race-safe). Nothing is committed
+    # before this, so a refusal leaves no trace.
+    bucket = delivery.bucket(dtype, shift)
+    if not await slot_repo.book(
+        session, day, bucket, delivery.capacity(cfg, dtype, shift)
+    ):
+        raise CheckoutError("shift_full", "That delivery is fully booked.", 409)
+    slot_start, slot_end = delivery.delivery_window(cfg, dtype, day, shift)
 
-    order = _build_order(data, quote, _DELIVERY_TYPE[dtype], delivery_date, slot_start,
-                         slot_end, variants)
+    order = _build_order(
+        data,
+        quote,
+        _DELIVERY_TYPE[dtype],
+        day,
+        slot_start,
+        slot_end,
+        variants,
+        account,
+        addons,
+    )
+    order.delivery_shift = bucket
+    order.delivery_area_id = area.id
+    order.delivery_area_name = area.name_it
     session.add(order)
     await session.flush()  # assign order.id
 
@@ -113,47 +136,29 @@ async def create_checkout(
     token = ids.new_token()
     order.track_token_hash = ids.hash_token(token)
 
-    intent = provider.create_intent(
+    intent = await provider.create_intent(
         amount_cents=quote.total_cents,
         currency="EUR",
         manual_capture=True,
         metadata={"order_id": str(order.id), "order_number": order.number},
+        idempotency_key=f"order-{order.id}-{quote.total_cents}",
     )
-    session.add(
-        Payment(
-            order_id=order.id,
-            stripe_payment_intent_id=intent.id,
-            amount_cents=quote.total_cents,
-            status=PaymentStatus.AUTHORIZED,
-        )
+    payment = Payment(
+        order_id=order.id,
+        stripe_payment_intent_id=intent.id,
+        amount_cents=quote.total_cents,
+        status=PaymentStatus.PENDING,
     )
-
-    # Mock: the hold is authorised immediately -> NEW. Real Stripe does this via
-    # the payment_intent.amount_capturable_updated webhook.
-    order.status = OrderStatus.NEW
-    # Add by order_id, not order.events.append (the fresh collection isn't loaded).
-    session.add(
-        OrderEvent(
-            order_id=order.id,
-            actor="system",
-            from_status=OrderStatus.PENDING_PAYMENT,
-            to_status=OrderStatus.NEW,
-            note="payment authorised",
-        )
+    session.add(payment)
+    # Mock authorises at once. Real Stripe leaves the order PENDING_PAYMENT until the
+    # payment_intent.amount_capturable_updated webhook (services/payment_events).
+    authorized = intent.status == "authorized" and apply_authorized(
+        session, order, payment
     )
     await session.commit()
-    await notify_order(order, NotificationKind.ORDER_RECEIVED)
+    if authorized:
+        await after_authorized(order)
     return order, token, intent
-
-
-def _parse_slot(value: str) -> datetime:
-    try:
-        dt = datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise CheckoutError("invalid_slot", "delivery_slot must be ISO-8601.") from exc
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=delivery.ROME_TZ)
-    return dt
 
 
 def _build_order(
@@ -164,10 +169,17 @@ def _build_order(
     slot_start: datetime | None,
     slot_end: datetime | None,
     variants: dict[str, ProductVariant],
+    account: Customer | None = None,
+    addons: dict[str, AddOn] | None = None,
 ) -> Order:
+    if account is not None:
+        # Signed in: the order belongs to the account; fill gaps from this checkout.
+        account.phone = account.phone or data.sender.phone
+        account.country = account.country or data.sender.country
     order = Order(
         status=OrderStatus.PENDING_PAYMENT,
-        customer=Customer(
+        customer=account
+        or Customer(
             name=data.sender.name,
             email=data.sender.email,
             phone=data.sender.phone,
@@ -181,6 +193,7 @@ def _build_order(
             cap=data.recipient.cap,
             city=data.recipient.city,
             address_type=data.recipient.address_type,
+            notes=data.recipient.notes,
         ),
         delivery_type=dtype,
         delivery_date=delivery_date,
@@ -205,6 +218,16 @@ def _build_order(
                 tier_snapshot=variant.tier.value,
                 quantity=item.quantity,
                 unit_price_cents=variant.price_cents,
+                addons=[
+                    {
+                        "code": c,
+                        "name": addons[c].name_en,
+                        "price_cents": addons[c].price_cents,
+                    }
+                    for c in item.addons
+                ]
+                if addons
+                else [],
             )
         )
     return order

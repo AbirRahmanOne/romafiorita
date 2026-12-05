@@ -65,3 +65,47 @@ async def test_patch_staff(owner: tuple[AsyncClient, dict[str, str]]) -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["is_active"] is False
+
+
+async def test_last_owner_cannot_be_demoted_or_deactivated(
+    owner: tuple[AsyncClient, dict[str, str]],
+) -> None:
+    client, h = owner
+    me = (await client.get("/v1/admin/auth/me")).json()
+    for change in ({"role": "MANAGER"}, {"is_active": False}):
+        resp = await client.patch(f"{STAFF}/{me['id']}", headers=h, json=change)
+        assert resp.status_code == 409
+        assert resp.json()["error"]["code"] == "last_owner"
+    # With a second owner, demoting the first is fine.
+    second = {**_NEW, "email": "boss2@romafiorita.com", "role": "OWNER"}
+    assert (await client.post(STAFF, json=second, headers=h)).status_code == 201
+    resp = await client.patch(
+        f"{STAFF}/{me['id']}", headers=h, json={"role": "MANAGER"}
+    )
+    assert resp.status_code == 200
+
+
+async def test_staff_email_is_case_insensitive(
+    owner: tuple[AsyncClient, dict[str, str]],
+) -> None:
+    client, h = owner
+    mixed = {**_NEW, "email": "Anna.Florist@RomaFiorita.com"}
+    assert (await client.post(STAFF, json=mixed, headers=h)).status_code == 201
+    dup = {**_NEW, "email": "anna.florist@romafiorita.com"}
+    assert (await client.post(STAFF, json=dup, headers=h)).status_code == 409
+    login = await client.post(
+        LOGIN, json={"email": "ANNA.FLORIST@romafiorita.com", "password": "password123"}
+    )
+    assert login.status_code == 200
+
+
+async def test_deactivated_staff_is_locked_out(
+    owner: tuple[AsyncClient, dict[str, str]],
+) -> None:
+    client, h = owner
+    created = (await client.post(STAFF, json=_NEW, headers=h)).json()
+    await client.patch(f"{STAFF}/{created['id']}", headers=h, json={"is_active": False})
+    login = await client.post(
+        LOGIN, json={"email": _NEW["email"], "password": _NEW["password"]}
+    )
+    assert login.status_code == 401

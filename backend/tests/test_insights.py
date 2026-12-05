@@ -23,7 +23,7 @@ async def test_dashboard(
     body = (await client.get(DASH)).json()
     assert body["kpis"]["orders_today"] >= 1
     assert body["kpis"]["revenue_today_cents"] >= 4900
-    assert body["kpis"]["photos_to_send"] >= 1  # ACCEPTED awaits a photo
+    assert body["kpis"]["photos_to_send"] >= 1  # approved, no photo yet
     assert len(body["revenue_series"]) == 7
     assert body["google"]["clicks"] == 0  # GSC not wired
 
@@ -37,7 +37,7 @@ async def test_sales_insights(
     assert body["range_days"] == 30
     assert len(body["revenue_series"]) == 30
     assert any(b["key"] == "PREMIUM" for b in body["by_tier"])
-    assert any(b["key"] == "ROME_SAME_DAY" for b in body["by_delivery_type"])
+    assert any(b["key"] == "STANDARD" for b in body["by_delivery_type"])
     assert body["new_customers"] >= 1
 
 

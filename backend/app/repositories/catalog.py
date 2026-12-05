@@ -12,6 +12,7 @@ async def list_products(
     *,
     occasion: str | None = None,
     category: str | None = None,
+    flower_type: str | None = None,
     include_inactive: bool = False,
 ) -> Sequence[Product]:
     where: list[ColumnElement[bool]] = []
@@ -21,6 +22,8 @@ async def list_products(
         where.append(Product.occasion == occasion)
     if category:
         where.append(Product.category == category)
+    if flower_type:
+        where.append(Product.flower_type == flower_type)
     result = await session.scalars(
         select(Product)
         .where(*where)
@@ -91,6 +94,17 @@ async def active_variants_by_sku(
         .options(selectinload(ProductVariant.product))
     )
     return {v.sku: v for v in rows.all()}
+
+
+async def active_addons_by_code(
+    session: AsyncSession, codes: Sequence[str]
+) -> dict[str, AddOn]:
+    if not codes:
+        return {}
+    rows = await session.scalars(
+        select(AddOn).where(AddOn.code.in_(codes), AddOn.is_active.is_(True))
+    )
+    return {a.code: a for a in rows.all()}
 
 
 async def addon_prices_by_code(

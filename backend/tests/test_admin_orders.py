@@ -4,7 +4,6 @@ from httpx import AsyncClient
 
 ORDERS = "/v1/admin/orders"
 CHECKOUT = "/v1/checkout"
-SLOT = "2027-06-15T10:00:00+02:00"
 
 
 async def _checkout_id(client: AsyncClient, body: dict) -> int:
@@ -37,12 +36,11 @@ async def test_happy_path(
         assert resp.status_code == 200, resp.text
         return resp.json()
 
-    assert (await act("accept"))["status"] == "ACCEPTED"
-    assert (await act("photo", json={"url": "https://img/x.jpg"}))["status"] == (
-        "AWAITING_PHOTO"
-    )
-    assert (await act("send-photo"))["status"] == "PHOTO_SENT"
-    assert (await act("approve"))["status"] == "APPROVED"
+    # New order -> Approved -> Out for delivery -> Delivered (no photo gate)
+    assert (await act("accept"))["status"] == "APPROVED"
+    photo = await act("photo", json={"url": "https://img/x.jpg"})
+    assert photo["status"] == "APPROVED"  # optional photo never moves the status
+    assert photo["bouquet_photo"] == "https://img/x.jpg"
     assert (await act("dispatch"))["status"] == "OUT_FOR_DELIVERY"
     assert (await act("deliver"))["status"] == "DELIVERED"
 
@@ -102,11 +100,83 @@ async def test_decline_releases_slot(
     owner: tuple[AsyncClient, dict[str, str]], checkout_body: Callable[..., dict]
 ) -> None:
     client, h = owner
-    body = checkout_body(delivery_type="exact", slot=SLOT)
-    ids = [await _checkout_id(client, body) for _ in range(3)]  # fill capacity 3
+    body = checkout_body(delivery_type="midnight")
+    ids = [await _checkout_id(client, body) for _ in range(5)]  # fill capacity 5
     assert (await client.post(CHECKOUT, json=body)).status_code == 409  # full
-    # Decline one -> its seat is released.
+    # Decline one -> its place is released.
     assert (
         await client.post(f"{ORDERS}/{ids[0]}/decline", headers=h)
     ).status_code == 200
     assert (await client.post(CHECKOUT, json=body)).status_code == 200
+
+
+async def test_order_items_include_product_image(
+    owner: tuple[AsyncClient, dict[str, str]], checkout_body: Callable[..., dict]
+) -> None:
+    client, h = owner
+    oid = await _checkout_id(client, checkout_body())
+    item = (await client.get(f"{ORDERS}/{oid}")).json()["items"][0]
+    assert item["slug"] == "rose-di-roma"
+    assert {"name", "tier", "quantity", "unit_price_cents", "image"} <= set(item)
+
+
+async def test_order_item_keeps_chosen_addons(
+    owner: tuple[AsyncClient, dict[str, str]], checkout_body: Callable[..., dict]
+) -> None:
+    client, _ = owner
+    body = checkout_body()
+    body["items"][0]["addons"] = ["vase", "card"]
+    oid = await _checkout_id(client, body)
+    item = (await client.get(f"{ORDERS}/{oid}")).json()["items"][0]
+    assert {(a["code"], a["name"], a["price_cents"]) for a in item["addons"]} == {
+        ("vase", "Vase", 1800),
+        ("card", "Card", 0),
+    }
+
+
+async def test_order_without_addons_has_empty_list(
+    owner: tuple[AsyncClient, dict[str, str]], checkout_body: Callable[..., dict]
+) -> None:
+    client, _ = owner
+    oid = await _checkout_id(client, checkout_body())
+    assert (await client.get(f"{ORDERS}/{oid}")).json()["items"][0]["addons"] == []
+
+
+async def test_admin_sees_full_recipient_details(
+    owner: tuple[AsyncClient, dict[str, str]], checkout_body: Callable[..., dict]
+) -> None:
+    client, _ = owner
+    body = checkout_body()
+    body["recipient"] |= {
+        "phone": "+39 333 1234567",
+        "notes": "Citofono Rossi, scala B, 3° piano",
+        "address_type": "OFFICE",
+    }
+    oid = await _checkout_id(client, body)
+    detail = (await client.get(f"{ORDERS}/{oid}")).json()
+    assert detail["recipient_address"] == "Via Appia 1"
+    assert detail["recipient_cap"] == "00144"
+    assert detail["recipient_city"] == "Roma"
+    assert detail["recipient_phone"] == "+39 333 1234567"
+    assert detail["recipient_notes"] == "Citofono Rossi, scala B, 3° piano"
+    assert detail["recipient_address_type"] == "OFFICE"
+
+
+async def test_checkout_rejects_overlong_recipient_notes(
+    client: AsyncClient, checkout_body: Callable[..., dict]
+) -> None:
+    body = checkout_body()
+    body["recipient"]["notes"] = "x" * 501
+    assert (await client.post(CHECKOUT, json=body)).status_code == 422
+
+
+def test_item_image_prefers_ordered_tier_photo() -> None:
+    from types import SimpleNamespace as NS
+
+    from app.api.v1.admin.orders import _item_image
+
+    product = NS(images=["product.jpg"])
+    tier = NS(images=["tier.jpg"])
+    assert _item_image(NS(variant=tier, product=product)) == "tier.jpg"  # type: ignore[arg-type]
+    assert _item_image(NS(variant=NS(images=[]), product=product)) == "product.jpg"  # type: ignore[arg-type]
+    assert _item_image(NS(variant=None, product=None)) is None  # type: ignore[arg-type]

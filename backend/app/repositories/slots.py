@@ -1,16 +1,15 @@
-"""Race-safe slot booking.
+"""Race-safe delivery capacity: one counter per (Rome date, shift).
 
-The booking decision is a single atomic UPDATE guarded by ``held_count <
-capacity``. The database serialises row updates, so two concurrent checkouts can
-never push ``held_count`` past ``capacity`` — no overbooking, no app-level lock.
-
-ponytail: expired HELD reservations are not reclaimed here; a release/sweep job
-(Phase 5) decrements ``held_count``. Until then a lapsed hold keeps its seat.
+Shifts are MORNING / EVENING (standard) and MIDNIGHT (one midnight run per
+night). Booking is a single atomic UPDATE guarded by ``held_count < capacity``;
+the database serialises row updates, so concurrent checkouts can never overbook.
+``capacity`` is passed in from the current settings on every booking, so a
+dashboard change applies immediately (the stored column just mirrors it).
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from typing import cast
 
 from sqlalchemy import CursorResult, select, update
@@ -21,12 +20,11 @@ from app.models import SlotCapacity
 
 
 async def _ensure_counter(
-    session: AsyncSession, slot_date: date, slot_start: datetime, capacity: int
+    session: AsyncSession, slot_date: date, shift: str, capacity: int
 ) -> None:
     exists = await session.scalar(
         select(SlotCapacity.id).where(
-            SlotCapacity.slot_date == slot_date,
-            SlotCapacity.slot_start == slot_start,
+            SlotCapacity.slot_date == slot_date, SlotCapacity.shift == shift
         )
     )
     if exists is not None:
@@ -35,56 +33,50 @@ async def _ensure_counter(
         async with session.begin_nested():  # savepoint: survive a concurrent insert
             session.add(
                 SlotCapacity(
-                    slot_date=slot_date,
-                    slot_start=slot_start,
-                    capacity=capacity,
-                    held_count=0,
+                    slot_date=slot_date, shift=shift, capacity=capacity, held_count=0
                 )
             )
     except IntegrityError:
         pass  # created concurrently — fine, the UPDATE below will handle it
 
 
-async def book_slot(
-    session: AsyncSession, slot_date: date, slot_start: datetime, capacity: int
+async def book(
+    session: AsyncSession, slot_date: date, shift: str, capacity: int
 ) -> bool:
-    """Atomically take one seat. Returns False if the slot is full."""
-    await _ensure_counter(session, slot_date, slot_start, capacity)
+    """Atomically take one place in ``shift`` on ``slot_date``. False if full."""
+    await _ensure_counter(session, slot_date, shift, capacity)
     result = cast(
         "CursorResult[object]",
         await session.execute(
             update(SlotCapacity)
             .where(
                 SlotCapacity.slot_date == slot_date,
-                SlotCapacity.slot_start == slot_start,
-                SlotCapacity.held_count < SlotCapacity.capacity,
+                SlotCapacity.shift == shift,
+                SlotCapacity.held_count < capacity,
             )
-            .values(held_count=SlotCapacity.held_count + 1)
+            .values(held_count=SlotCapacity.held_count + 1, capacity=capacity)
         ),
     )
     return result.rowcount == 1
 
 
-async def release_slot(
-    session: AsyncSession, slot_date: date, slot_start: datetime
-) -> None:
+async def release(session: AsyncSession, slot_date: date, shift: str) -> None:
     await session.execute(
         update(SlotCapacity)
         .where(
             SlotCapacity.slot_date == slot_date,
-            SlotCapacity.slot_start == slot_start,
+            SlotCapacity.shift == shift,
             SlotCapacity.held_count > 0,
         )
         .values(held_count=SlotCapacity.held_count - 1)
     )
 
 
-async def full_slot_starts(session: AsyncSession, slot_date: date) -> set[datetime]:
-    """Slot starts that are at capacity on ``slot_date`` (for availability)."""
+async def held(session: AsyncSession, slot_date: date) -> dict[str, int]:
+    """{shift: places taken} on ``slot_date`` (for availability)."""
     rows = await session.execute(
-        select(SlotCapacity.slot_start).where(
-            SlotCapacity.slot_date == slot_date,
-            SlotCapacity.held_count >= SlotCapacity.capacity,
+        select(SlotCapacity.shift, SlotCapacity.held_count).where(
+            SlotCapacity.slot_date == slot_date, SlotCapacity.shift.is_not(None)
         )
     )
-    return {start for (start,) in rows.all()}
+    return {str(shift): count for shift, count in rows.all()}

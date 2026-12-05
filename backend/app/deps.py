@@ -10,11 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security
 from app.db import get_session
-from app.models import Staff, StaffRole
+from app.models import Customer, Staff, StaffRole
 
 ACCESS_COOKIE = "rf_access"
 REFRESH_COOKIE = "rf_refresh"
 CSRF_COOKIE = "rf_csrf"
+CUSTOMER_COOKIE = "rf_customer"
 CSRF_HEADER = "x-csrf-token"
 
 
@@ -39,6 +40,29 @@ async def get_current_staff(
     if staff is None or not staff.is_active:
         raise _unauthorized("Account not found or disabled.")
     return staff
+
+
+async def get_optional_customer(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> Customer | None:
+    """The signed-in storefront customer, or None for guests / bad tokens."""
+    token = request.cookies.get(CUSTOMER_COOKIE)
+    if not token:
+        return None
+    try:
+        payload = security.decode_token(token, "customer")
+    except security.TokenError:
+        return None
+    customer = await session.get(Customer, int(payload["sub"]))
+    return customer if customer and customer.password_hash else None
+
+
+async def get_current_customer(
+    customer: Customer | None = Depends(get_optional_customer),
+) -> Customer:
+    if customer is None:
+        raise _unauthorized()
+    return customer
 
 
 def require_roles(

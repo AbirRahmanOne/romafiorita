@@ -180,6 +180,26 @@
       }
     },
     "/v1/admin/products": {
+      "get": {
+        "tags": [
+          "admin-catalog"
+        ],
+        "summary": "List Products",
+        "description": "All products, including hidden ones and inactive tiers.",
+        "operationId": "list_products_v1_admin_products_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "admin-catalog"
@@ -203,6 +223,58 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProductRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/products/{slug}": {
+      "patch": {
+        "tags": [
+          "admin-catalog"
+        ],
+        "summary": "Patch Product",
+        "operationId": "patch_product_v1_admin_products__slug__patch",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductRead"
                 }
               }
             }
@@ -353,6 +425,7 @@
           "admin-orders"
         ],
         "summary": "Upload Photo",
+        "description": "Attach an optional workshop photo. Never changes the order status.",
         "operationId": "upload_photo_v1_admin_orders__order_id__photo_post",
         "parameters": [
           {
@@ -1046,6 +1119,152 @@
         }
       }
     },
+    "/v1/admin/delivery-areas": {
+      "get": {
+        "tags": [
+          "admin-settings"
+        ],
+        "summary": "List Areas",
+        "operationId": "list_areas_v1_admin_delivery_areas_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDeliveryAreaList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin-settings"
+        ],
+        "summary": "Create Area",
+        "operationId": "create_area_v1_admin_delivery_areas_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryAreaCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDeliveryAreaRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/delivery-areas/{area_id}": {
+      "patch": {
+        "tags": [
+          "admin-settings"
+        ],
+        "summary": "Update Area",
+        "operationId": "update_area_v1_admin_delivery_areas__area_id__patch",
+        "parameters": [
+          {
+            "name": "area_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Area Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryAreaUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDeliveryAreaRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin-settings"
+        ],
+        "summary": "Delete Area",
+        "description": "Past orders keep the area name (snapshot); their link is set to null.",
+        "operationId": "delete_area_v1_admin_delivery_areas__area_id__delete",
+        "parameters": [
+          {
+            "name": "area_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Area Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/staff": {
       "get": {
         "tags": [
@@ -1369,6 +1588,55 @@
         }
       }
     },
+    "/v1/admin/customers": {
+      "get": {
+        "tags": [
+          "admin-customers"
+        ],
+        "summary": "List Customers",
+        "operationId": "list_customers_v1_admin_customers_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCustomerList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/catalog/products": {
       "get": {
         "tags": [
@@ -1407,6 +1675,22 @@
                 }
               ],
               "title": "Category"
+            }
+          },
+          {
+            "name": "flower_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flower Type"
             }
           },
           {
@@ -1546,58 +1830,21 @@
         }
       }
     },
-    "/v1/delivery/check": {
+    "/v1/delivery/areas": {
       "get": {
         "tags": [
           "delivery"
         ],
-        "summary": "Check",
-        "operationId": "checkDelivery",
-        "parameters": [
-          {
-            "name": "postcode",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Postcode"
-            }
-          },
-          {
-            "name": "date",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "date"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Date"
-            }
-          }
-        ],
+        "summary": "Areas",
+        "description": "Active Rome delivery areas, in display order.",
+        "operationId": "deliveryAreas",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeliveryCheckResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/DeliveryAreaListResponse"
                 }
               }
             }
@@ -1605,23 +1852,15 @@
         }
       }
     },
-    "/v1/delivery/slots": {
+    "/v1/delivery/availability": {
       "get": {
         "tags": [
           "delivery"
         ],
-        "summary": "Slots",
-        "operationId": "deliverySlots",
+        "summary": "Availability",
+        "description": "What can be booked on a Rome date: each standard shift + the midnight run.",
+        "operationId": "deliveryAvailability",
         "parameters": [
-          {
-            "name": "postcode",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Postcode"
-            }
-          },
           {
             "name": "date",
             "in": "query",
@@ -1646,7 +1885,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SlotListResponse"
+                  "$ref": "#/components/schemas/DeliveryAvailability"
                 }
               }
             }
@@ -1975,10 +2214,510 @@
           }
         }
       }
+    },
+    "/v1/account/register": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Register",
+        "operationId": "register_v1_account_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountRegister"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMe"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/login": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Login",
+        "operationId": "login_v1_account_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMe"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/forgot": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Forgot Password",
+        "description": "Always 202, same body: never reveals whether the email has an account.",
+        "operationId": "forgot_password_v1_account_forgot_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountForgot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "type": "object",
+                  "title": "Response Forgot Password V1 Account Forgot Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/reset": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Reset Password",
+        "operationId": "reset_password_v1_account_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/logout": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Logout",
+        "operationId": "logout_v1_account_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/v1/account/me": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Me",
+        "operationId": "me_v1_account_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMe"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/orders": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "My Orders",
+        "operationId": "my_orders_v1_account_orders_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOrderList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/account/orders/{number}": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "My Order",
+        "operationId": "my_order_v1_account_orders__number__get",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AccountForgot": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "AccountForgot"
+      },
+      "AccountLogin": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "AccountLogin"
+      },
+      "AccountMe": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "locale": {
+            "type": "string",
+            "title": "Locale"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "phone",
+          "country",
+          "locale"
+        ],
+        "title": "AccountMe"
+      },
+      "AccountOrderList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountOrderRead"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AccountOrderList"
+      },
+      "AccountOrderRead": {
+        "properties": {
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "delivery_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Slot"
+          },
+          "total_cents": {
+            "type": "integer",
+            "title": "Total Cents"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrackItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "status",
+          "created_at",
+          "delivery_slot",
+          "total_cents",
+          "currency",
+          "items"
+        ],
+        "title": "AccountOrderRead"
+      },
+      "AccountRegister": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "locale": {
+            "type": "string",
+            "pattern": "^(it|en)$",
+            "title": "Locale",
+            "default": "it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "password"
+        ],
+        "title": "AccountRegister"
+      },
+      "AccountReset": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Token"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "AccountReset"
+      },
       "AddonListResponse": {
         "properties": {
           "items": {
@@ -2023,6 +2762,189 @@
         ],
         "title": "AddonRead"
       },
+      "AdminCustomer": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "locale": {
+            "type": "string",
+            "title": "Locale"
+          },
+          "has_account": {
+            "type": "boolean",
+            "title": "Has Account"
+          },
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "spent_cents": {
+            "type": "integer",
+            "title": "Spent Cents"
+          },
+          "last_order_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Order At"
+          },
+          "joined_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Joined At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "phone",
+          "country",
+          "locale",
+          "has_account",
+          "orders",
+          "spent_cents",
+          "last_order_at",
+          "joined_at"
+        ],
+        "title": "AdminCustomer"
+      },
+      "AdminCustomerList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminCustomer"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "accounts": {
+            "type": "integer",
+            "title": "Accounts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "accounts"
+        ],
+        "title": "AdminCustomerList"
+      },
+      "AdminDeliveryAreaList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminDeliveryAreaRead"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AdminDeliveryAreaList"
+      },
+      "AdminDeliveryAreaRead": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name_it": {
+            "type": "string",
+            "title": "Name It"
+          },
+          "name_en": {
+            "type": "string",
+            "title": "Name En"
+          },
+          "postcodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Postcodes"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "name_it",
+          "name_en",
+          "postcodes",
+          "id",
+          "active",
+          "sort_order"
+        ],
+        "title": "AdminDeliveryAreaRead"
+      },
       "AdminOrderItem": {
         "properties": {
           "name": {
@@ -2047,6 +2969,36 @@
           "unit_price_cents": {
             "type": "integer",
             "title": "Unit Price Cents"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "addons": {
+            "items": {
+              "$ref": "#/components/schemas/OrderAddon"
+            },
+            "type": "array",
+            "title": "Addons",
+            "default": []
           }
         },
         "type": "object",
@@ -2162,9 +3114,75 @@
             ],
             "title": "Recipient Cap"
           },
+          "recipient_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient City"
+          },
+          "recipient_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient Phone"
+          },
+          "recipient_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient Notes"
+          },
+          "recipient_address_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient Address Type"
+          },
           "delivery_type": {
             "type": "string",
             "title": "Delivery Type"
+          },
+          "delivery_shift": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Shift"
+          },
+          "delivery_area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Area"
           },
           "delivery_date": {
             "anyOf": [
@@ -2189,6 +3207,18 @@
               }
             ],
             "title": "Slot Start"
+          },
+          "slot_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot End"
           },
           "total_cents": {
             "type": "integer",
@@ -2252,8 +3282,11 @@
           "recipient_address",
           "recipient_cap",
           "delivery_type",
+          "delivery_shift",
+          "delivery_area",
           "delivery_date",
           "slot_start",
+          "slot_end",
           "total_cents",
           "currency",
           "card_message",
@@ -2262,6 +3295,220 @@
           "items"
         ],
         "title": "AdminOrderRead"
+      },
+      "AdminProductListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminProductRead"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "AdminProductListResponse"
+      },
+      "AdminProductRead": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name_it": {
+            "type": "string",
+            "title": "Name It"
+          },
+          "name_en": {
+            "type": "string",
+            "title": "Name En"
+          },
+          "subtitle_it": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle It"
+          },
+          "subtitle_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle En"
+          },
+          "occasion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occasion"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "flower_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flower Type"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/AdminVariantRead"
+            },
+            "type": "array",
+            "title": "Variants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "name_it",
+          "name_en",
+          "subtitle_it",
+          "subtitle_en",
+          "occasion",
+          "category",
+          "flower_type",
+          "tags",
+          "images",
+          "is_active",
+          "variants"
+        ],
+        "title": "AdminProductRead"
+      },
+      "AdminVariantRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/ProductTier"
+          },
+          "price_cents": {
+            "type": "integer",
+            "title": "Price Cents"
+          },
+          "description_it": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description It"
+          },
+          "description_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description En"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default"
+          },
+          "same_day": {
+            "type": "boolean",
+            "title": "Same Day"
+          },
+          "exact_time": {
+            "type": "boolean",
+            "title": "Exact Time"
+          },
+          "stock": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tier",
+          "price_cents",
+          "description_it",
+          "description_en",
+          "images",
+          "is_active",
+          "is_default",
+          "same_day",
+          "exact_time",
+          "stock"
+        ],
+        "title": "AdminVariantRead"
       },
       "Balance": {
         "properties": {
@@ -2348,6 +3595,17 @@
               }
             ],
             "title": "Whatsapp"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           }
         },
         "type": "object",
@@ -2391,33 +3649,29 @@
             "minItems": 1,
             "title": "Items"
           },
-          "postcode": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "delivery_type": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "midnight"
             ],
-            "title": "Postcode"
+            "title": "Delivery Type",
+            "default": "standard"
           },
-          "date": {
+          "delivery_shift": {
             "anyOf": [
               {
                 "type": "string",
-                "format": "date"
+                "enum": [
+                  "MORNING",
+                  "EVENING"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Date"
-          },
-          "delivery_type": {
-            "type": "string",
-            "title": "Delivery Type",
-            "default": "standard"
+            "title": "Delivery Shift"
           }
         },
         "type": "object",
@@ -2469,21 +3723,40 @@
             "minItems": 1,
             "title": "Items"
           },
+          "area": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Area"
+          },
           "delivery_type": {
             "type": "string",
+            "enum": [
+              "standard",
+              "midnight"
+            ],
             "title": "Delivery Type",
             "default": "standard"
           },
-          "delivery_slot": {
+          "delivery_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Delivery Date"
+          },
+          "delivery_shift": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "MORNING",
+                  "EVENING"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Delivery Slot"
+            "title": "Delivery Shift"
           },
           "sender": {
             "$ref": "#/components/schemas/SenderIn"
@@ -2512,6 +3785,8 @@
         "type": "object",
         "required": [
           "items",
+          "area",
+          "delivery_date",
           "sender",
           "recipient"
         ],
@@ -2590,17 +3865,14 @@
         "properties": {
           "rome_hour": {
             "type": "integer",
+            "maximum": 23.0,
+            "minimum": 0.0,
             "title": "Rome Hour"
-          },
-          "suburbs_hour": {
-            "type": "integer",
-            "title": "Suburbs Hour"
           }
         },
         "type": "object",
         "required": [
-          "rome_hour",
-          "suburbs_hour"
+          "rome_hour"
         ],
         "title": "Cutoffs"
       },
@@ -2657,6 +3929,55 @@
             ],
             "title": "Recipient Name"
           },
+          "product": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product"
+          },
+          "delivery_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Date"
+          },
+          "delivery_type": {
+            "type": "string",
+            "title": "Delivery Type"
+          },
+          "delivery_shift": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Shift"
+          },
+          "delivery_area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Area"
+          },
           "slot_start": {
             "anyOf": [
               {
@@ -2691,6 +4012,10 @@
           "number",
           "status",
           "recipient_name",
+          "delivery_date",
+          "delivery_type",
+          "delivery_shift",
+          "delivery_area",
           "slot_start",
           "total_cents",
           "bouquet_photo"
@@ -2737,65 +4062,229 @@
         ],
         "title": "DashboardResponse"
       },
-      "DeliveryCheckResponse": {
+      "DeliveryAreaCreate": {
         "properties": {
-          "zone": {
+          "slug": {
             "type": "string",
-            "title": "Zone"
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "title": "Slug"
           },
-          "types": {
+          "name_it": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name It"
+          },
+          "name_en": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name En"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": true
+          },
+          "sort_order": {
+            "type": "integer",
+            "title": "Sort Order",
+            "default": 0
+          },
+          "postcodes": {
+            "items": {
+              "type": "string",
+              "pattern": "^\\d{5}$"
+            },
+            "type": "array",
+            "title": "Postcodes",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "name_it",
+          "name_en"
+        ],
+        "title": "DeliveryAreaCreate"
+      },
+      "DeliveryAreaListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryAreaRead"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DeliveryAreaListResponse"
+      },
+      "DeliveryAreaRead": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "name_it": {
+            "type": "string",
+            "title": "Name It"
+          },
+          "name_en": {
+            "type": "string",
+            "title": "Name En"
+          },
+          "postcodes": {
             "items": {
               "type": "string"
             },
             "type": "array",
-            "title": "Types"
-          },
-          "fees": {
-            "$ref": "#/components/schemas/DeliveryFees"
-          },
-          "cutoff": {
+            "title": "Postcodes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug",
+          "name_it",
+          "name_en",
+          "postcodes"
+        ],
+        "title": "DeliveryAreaRead"
+      },
+      "DeliveryAreaUpdate": {
+        "properties": {
+          "slug": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Cutoff"
+            "title": "Slug"
+          },
+          "name_it": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name It"
+          },
+          "name_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name En"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
+          },
+          "postcodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^\\d{5}$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postcodes"
           }
         },
         "type": "object",
-        "required": [
-          "zone",
-          "types",
-          "fees",
-          "cutoff"
-        ],
-        "title": "DeliveryCheckResponse"
+        "title": "DeliveryAreaUpdate"
       },
-      "DeliveryFees": {
+      "DeliveryAvailability": {
         "properties": {
-          "standard_cents": {
-            "type": "integer",
-            "title": "Standard Cents"
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
           },
-          "window_cents": {
-            "type": "integer",
-            "title": "Window Cents"
+          "blocked": {
+            "type": "boolean",
+            "title": "Blocked"
           },
-          "exact_cents": {
-            "type": "integer",
-            "title": "Exact Cents"
+          "shifts": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftAvailability"
+            },
+            "type": "array",
+            "title": "Shifts"
+          },
+          "midnight": {
+            "$ref": "#/components/schemas/MidnightAvailability"
           }
         },
         "type": "object",
         "required": [
-          "standard_cents",
-          "window_cents",
-          "exact_cents"
+          "date",
+          "blocked",
+          "shifts",
+          "midnight"
         ],
-        "title": "DeliveryFees"
+        "title": "DeliveryAvailability"
+      },
+      "DeliverySettings": {
+        "properties": {
+          "shifts": {
+            "$ref": "#/components/schemas/Shifts"
+          },
+          "midnight": {
+            "$ref": "#/components/schemas/MidnightSetting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "shifts",
+          "midnight"
+        ],
+        "title": "DeliverySettings"
       },
       "DisputesResponse": {
         "properties": {
@@ -3013,6 +4502,68 @@
         ],
         "title": "LoginRequest"
       },
+      "MidnightAvailability": {
+        "properties": {
+          "fee_cents": {
+            "type": "integer",
+            "title": "Fee Cents"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "night_of": {
+            "type": "string",
+            "format": "date",
+            "title": "Night Of"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "full": {
+            "type": "boolean",
+            "title": "Full"
+          },
+          "order_by": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Order By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fee_cents",
+          "at",
+          "night_of",
+          "available",
+          "full",
+          "order_by"
+        ],
+        "title": "MidnightAvailability"
+      },
+      "MidnightSetting": {
+        "properties": {
+          "fee_cents": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fee Cents"
+          },
+          "capacity": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Capacity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fee_cents",
+          "capacity"
+        ],
+        "title": "MidnightSetting"
+      },
       "MonthlyReport": {
         "properties": {
           "month": {
@@ -3074,6 +4625,29 @@
           "name_en"
         ],
         "title": "OccasionRead"
+      },
+      "OrderAddon": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "price_cents": {
+            "type": "integer",
+            "title": "Price Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "price_cents"
+        ],
+        "title": "OrderAddon"
       },
       "OrderEventRead": {
         "properties": {
@@ -3818,6 +5392,17 @@
             ],
             "title": "Category"
           },
+          "flower_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flower Type"
+          },
           "tags": {
             "items": {
               "type": "string"
@@ -3873,6 +5458,145 @@
         ],
         "title": "ProductListResponse"
       },
+      "ProductPatch": {
+        "properties": {
+          "name_it": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name It"
+          },
+          "name_en": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name En"
+          },
+          "subtitle_it": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle It"
+          },
+          "subtitle_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle En"
+          },
+          "occasion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occasion"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "flower_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flower Type"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "images": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Images"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/VariantCreate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variants"
+          }
+        },
+        "type": "object",
+        "title": "ProductPatch",
+        "description": "Partial update. ``variants`` upserts by tier (others are left untouched)."
+      },
       "ProductRead": {
         "properties": {
           "slug": {
@@ -3915,6 +5639,17 @@
               }
             ],
             "title": "Category"
+          },
+          "flower_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flower Type"
           },
           "tags": {
             "items": {
@@ -3959,16 +5694,6 @@
       },
       "PublicSettings": {
         "properties": {
-          "zones": {
-            "items": {
-              "$ref": "#/components/schemas/ZoneSetting"
-            },
-            "type": "array",
-            "title": "Zones"
-          },
-          "slot_pricing": {
-            "$ref": "#/components/schemas/SlotPricing"
-          },
           "cutoffs": {
             "$ref": "#/components/schemas/Cutoffs"
           },
@@ -3978,14 +5703,16 @@
             },
             "type": "array",
             "title": "Blocked Dates"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/DeliverySettings"
           }
         },
         "type": "object",
         "required": [
-          "zones",
-          "slot_pricing",
           "cutoffs",
-          "blocked_dates"
+          "blocked_dates",
+          "delivery"
         ],
         "title": "PublicSettings"
       },
@@ -4031,6 +5758,18 @@
             "maxLength": 32,
             "title": "Address Type",
             "default": "HOME"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
           }
         },
         "type": "object",
@@ -4315,16 +6054,6 @@
       },
       "SettingsRead": {
         "properties": {
-          "zones": {
-            "items": {
-              "$ref": "#/components/schemas/ZoneSetting"
-            },
-            "type": "array",
-            "title": "Zones"
-          },
-          "slot_pricing": {
-            "$ref": "#/components/schemas/SlotPricing"
-          },
           "cutoffs": {
             "$ref": "#/components/schemas/Cutoffs"
           },
@@ -4335,9 +6064,8 @@
             "type": "array",
             "title": "Blocked Dates"
           },
-          "daily_capacity": {
-            "type": "integer",
-            "title": "Daily Capacity"
+          "delivery": {
+            "$ref": "#/components/schemas/DeliverySettings"
           },
           "notification_recipients": {
             "items": {
@@ -4352,11 +6080,9 @@
         },
         "type": "object",
         "required": [
-          "zones",
-          "slot_pricing",
           "cutoffs",
           "blocked_dates",
-          "daily_capacity",
+          "delivery",
           "notification_recipients",
           "business"
         ],
@@ -4364,30 +6090,6 @@
       },
       "SettingsUpdate": {
         "properties": {
-          "zones": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/ZoneSetting"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Zones"
-          },
-          "slot_pricing": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SlotPricing"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "cutoffs": {
             "anyOf": [
               {
@@ -4402,7 +6104,8 @@
             "anyOf": [
               {
                 "items": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                 },
                 "type": "array"
               },
@@ -4412,17 +6115,15 @@
             ],
             "title": "Blocked Dates"
           },
-          "daily_capacity": {
+          "delivery": {
             "anyOf": [
               {
-                "type": "integer",
-                "minimum": 0.0
+                "$ref": "#/components/schemas/DeliverySettings"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Daily Capacity"
+            ]
           },
           "notification_recipients": {
             "anyOf": [
@@ -4452,62 +6153,102 @@
         "type": "object",
         "title": "SettingsUpdate"
       },
-      "SlotListResponse": {
+      "ShiftAvailability": {
         "properties": {
-          "slots": {
-            "items": {
-              "$ref": "#/components/schemas/SlotRead"
-            },
-            "type": "array",
-            "title": "Slots"
-          }
-        },
-        "type": "object",
-        "required": [
-          "slots"
-        ],
-        "title": "SlotListResponse"
-      },
-      "SlotPricing": {
-        "properties": {
-          "window_cents": {
-            "type": "integer",
-            "title": "Window Cents"
-          },
-          "exact_cents": {
-            "type": "integer",
-            "title": "Exact Cents"
-          }
-        },
-        "type": "object",
-        "required": [
-          "window_cents",
-          "exact_cents"
-        ],
-        "title": "SlotPricing"
-      },
-      "SlotRead": {
-        "properties": {
-          "time": {
+          "code": {
             "type": "string",
-            "title": "Time"
+            "enum": [
+              "MORNING",
+              "EVENING"
+            ],
+            "title": "Code"
           },
-          "iso": {
+          "start": {
             "type": "string",
-            "title": "Iso"
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "fee_cents": {
+            "type": "integer",
+            "title": "Fee Cents"
           },
           "available": {
             "type": "boolean",
             "title": "Available"
+          },
+          "full": {
+            "type": "boolean",
+            "title": "Full"
+          },
+          "order_by": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Order By"
           }
         },
         "type": "object",
         "required": [
-          "time",
-          "iso",
-          "available"
+          "code",
+          "start",
+          "end",
+          "fee_cents",
+          "available",
+          "full",
+          "order_by"
         ],
-        "title": "SlotRead"
+        "title": "ShiftAvailability"
+      },
+      "ShiftSetting": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "End"
+          },
+          "fee_cents": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fee Cents"
+          },
+          "capacity": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Capacity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "fee_cents",
+          "capacity"
+        ],
+        "title": "ShiftSetting"
+      },
+      "Shifts": {
+        "properties": {
+          "MORNING": {
+            "$ref": "#/components/schemas/ShiftSetting"
+          },
+          "EVENING": {
+            "$ref": "#/components/schemas/ShiftSetting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "MORNING",
+          "EVENING"
+        ],
+        "title": "Shifts"
       },
       "StaffCreate": {
         "properties": {
@@ -4892,6 +6633,11 @@
             "title": "Is Default",
             "default": false
           },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          },
           "same_day": {
             "type": "boolean",
             "title": "Same Day",
@@ -5060,29 +6806,6 @@
           "genuine"
         ],
         "title": "VerifyResponse"
-      },
-      "ZoneSetting": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "type": {
-            "type": "string",
-            "title": "Type"
-          },
-          "fee_cents": {
-            "type": "integer",
-            "title": "Fee Cents"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "type",
-          "fee_cents"
-        ],
-        "title": "ZoneSetting"
       }
     }
   }

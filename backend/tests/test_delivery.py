@@ -1,85 +1,131 @@
-from datetime import UTC, date, datetime
+"""Delivery engine: cut-offs, midnight date logic, blocked dates, fees (Europe/Rome)."""
+
+from datetime import date, datetime, time
 
 from app.domain import delivery
-from app.domain.delivery import DeliveryTypeCode, Zone
+from app.domain.delivery import (
+    DeliveryConfig,
+    DeliveryTypeCode,
+    Shift,
+    ShiftConfig,
+)
 
-# --- zones ---------------------------------------------------------------
+ROME = delivery.ROME_TZ
+STD, MID = DeliveryTypeCode.STANDARD, DeliveryTypeCode.MIDNIGHT
+MORNING, EVENING = Shift.MORNING, Shift.EVENING
+D = date(2027, 2, 14)  # Sunday
 
-
-def test_rome_cap_range() -> None:
-    assert delivery.zone_for("00118") is Zone.ROME
-    assert delivery.zone_for("00144") is Zone.ROME
-    assert delivery.zone_for("00199") is Zone.ROME
-
-
-def test_just_outside_rome_range_is_national() -> None:
-    assert delivery.zone_for("00117") is Zone.NATIONAL
-    assert delivery.zone_for("00200") is Zone.NATIONAL
-    assert delivery.zone_for("20121") is Zone.NATIONAL  # Milan
-
-
-def test_invalid_cap_rejected() -> None:
-    assert delivery.zone_for("abc") is None
-    assert delivery.zone_for("123") is None
-    assert delivery.zone_for("001180") is None
-    assert delivery.zone_for("") is None
-
-
-def test_cap_is_trimmed() -> None:
-    assert delivery.zone_for("  00144 ") is Zone.ROME
+CFG = DeliveryConfig(
+    shifts={
+        MORNING: ShiftConfig(time(9), time(13), fee_cents=0, capacity=20),
+        EVENING: ShiftConfig(time(16), time(20), fee_cents=300, capacity=20),
+    },
+    midnight_fee_cents=900,
+    midnight_capacity=5,
+    cutoff_hour=14,
+    blocked_dates=frozenset({"2027-02-20"}),
+)
 
 
-def test_delivery_types_by_zone() -> None:
-    assert delivery.delivery_types(Zone.ROME) == [
-        DeliveryTypeCode.STANDARD,
-        DeliveryTypeCode.WINDOW,
-        DeliveryTypeCode.EXACT,
-    ]
-    assert delivery.delivery_types(Zone.NATIONAL) == [DeliveryTypeCode.COURIER]
+def rome(y: int, m: int, d: int, hh: int, mm: int = 0) -> datetime:
+    return datetime(y, m, d, hh, mm, tzinfo=ROME)
 
 
-# --- slots ---------------------------------------------------------------
-
-# 07:00–23:45 inclusive, every 15 min = 68 slots.
-_EXPECTED_SLOTS = 68
-
-
-def test_slot_count_and_bounds() -> None:
-    # now far in the past so everything is available
-    now = datetime(2026, 1, 1, tzinfo=UTC)
-    slots = delivery.generate_slots(date(2026, 6, 15), now)
-    assert len(slots) == _EXPECTED_SLOTS
-    assert slots[0].time == "07:00"
-    assert slots[-1].time == "23:45"
-    assert all(s.available for s in slots)
+def why(
+    dtype: DeliveryTypeCode, day: date, shift: Shift | None, now: datetime
+) -> str | None:
+    return delivery.unavailable_reason(CFG, dtype, day, shift, now)
 
 
-def test_min_notice_marks_near_slots_unavailable() -> None:
-    # "now" = 2026-06-15 10:00 Rome (08:00 UTC, summer +02:00); +3h notice => 13:00.
-    now = datetime(2026, 6, 15, 8, 0, tzinfo=UTC)
-    generated = delivery.generate_slots(date(2026, 6, 15), now)
-    slots = {s.time: s.available for s in generated}
-    assert slots["12:45"] is False  # before cutoff
-    assert slots["13:00"] is True  # exactly at cutoff
-    assert slots["13:15"] is True
+# --- area postcodes ------------------------------------------------------
 
 
-def test_slots_dst_spring_forward_day() -> None:
-    # 2026-03-29 Europe/Rome clocks jump 02:00->03:00; our window is unaffected.
-    slots = delivery.generate_slots(date(2026, 3, 29), datetime(2026, 1, 1, tzinfo=UTC))
-    assert len(slots) == _EXPECTED_SLOTS
-    assert slots[0].iso.endswith("+02:00")  # already summer time at 07:00
+def test_area_without_caps_accepts_any_rome_cap() -> None:
+    assert delivery.cap_in_area("00144", [])
+    assert delivery.cap_in_area("00199", [])
+    assert not delivery.cap_in_area("00117", [])
+    assert not delivery.cap_in_area("20121", [])  # Milan
 
 
-def test_slots_dst_fall_back_day() -> None:
-    # 2026-10-25 clocks fall back 03:00->02:00; 07:00 is already winter (+01:00).
-    past = datetime(2026, 1, 1, tzinfo=UTC)
-    slots = delivery.generate_slots(date(2026, 10, 25), past)
-    assert len(slots) == _EXPECTED_SLOTS
-    assert slots[0].iso.endswith("+01:00")
+def test_area_caps_win_once_filled() -> None:
+    assert delivery.cap_in_area("00197", ["00197"])
+    assert not delivery.cap_in_area("00144", ["00197"])
 
 
-def test_cutoff_is_rome_two_pm() -> None:
-    cutoff = delivery.same_day_cutoff(date(2026, 6, 15))
-    assert cutoff.strftime("%H:%M") == "14:00"
-    assert cutoff.utcoffset().total_seconds() == 2 * 3600  # summer +02:00
+# --- standard: shift cut-offs --------------------------------------------
+
+
+def test_morning_same_day_closes_at_shift_start() -> None:
+    assert why(STD, D, MORNING, rome(2027, 2, 14, 8, 59)) is None
+    assert why(STD, D, MORNING, rome(2027, 2, 14, 9, 0)) == "cutoff_passed"
+
+
+def test_evening_same_day_closes_at_cutoff_hour() -> None:
+    assert why(STD, D, EVENING, rome(2027, 2, 14, 13, 59)) is None
+    assert why(STD, D, EVENING, rome(2027, 2, 14, 14, 0)) == "cutoff_passed"
+
+
+def test_future_day_is_open() -> None:
+    assert why(STD, D, EVENING, rome(2027, 2, 13, 22, 0)) is None
+
+
+def test_past_day_is_closed() -> None:
+    assert why(STD, D, EVENING, rome(2027, 2, 15, 8, 0)) == "cutoff_passed"
+
+
+def test_standard_needs_a_shift() -> None:
+    assert why(STD, D, None, rome(2027, 2, 1, 8)) == "shift_required"
+
+
+# --- midnight: 00:00 at the START of the chosen date ---------------------
+
+
+def test_midnight_is_the_start_of_the_date() -> None:
+    at = delivery.midnight_at(D)
+    assert at == rome(2027, 2, 14, 0, 0)
+    start, end = delivery.delivery_window(CFG, MID, D, None)
+    assert start == end == at
+
+
+def test_midnight_cutoff_is_the_day_before() -> None:
+    # Night between Sat 13 and Sun 14: order by Sat 13 at 14:00.
+    assert why(MID, D, None, rome(2027, 2, 13, 13, 59)) is None
+    assert why(MID, D, None, rome(2027, 2, 13, 14, 0)) == "cutoff_passed"
+    assert why(MID, D, None, rome(2027, 2, 14, 0, 30)) == "cutoff_passed"
+
+
+def test_midnight_ignores_the_shift() -> None:
+    assert why(MID, D, MORNING, rome(2027, 2, 1, 8)) is None
+    assert delivery.bucket(MID, MORNING) == "MIDNIGHT"
+
+
+# --- blocked dates -------------------------------------------------------
+
+
+def test_blocked_date_closes_both_types() -> None:
+    blocked = date(2027, 2, 20)
+    early = rome(2027, 2, 1, 8)
+    assert why(STD, blocked, MORNING, early) == "date_unavailable"
+    assert why(MID, blocked, None, early) == "date_unavailable"
+
+
+# --- fees, capacity, windows ---------------------------------------------
+
+
+def test_fees() -> None:
+    assert delivery.fees(CFG, STD, MORNING) == (0, 0)  # 0 allowed
+    assert delivery.fees(CFG, STD, EVENING) == (300, 0)
+    assert delivery.fees(CFG, MID, None) == (0, 900)
+
+
+def test_capacity_and_buckets() -> None:
+    assert delivery.capacity(CFG, STD, EVENING) == 20
+    assert delivery.capacity(CFG, MID, None) == 5
+    assert delivery.bucket(STD, EVENING) == "EVENING"
+
+
+def test_shift_window_is_dst_safe() -> None:
+    # 2027-03-28: Rome springs forward at 02:00. Shift times stay wall-clock.
+    start, end = delivery.delivery_window(CFG, STD, date(2027, 3, 28), MORNING)
+    assert (start.hour, end.hour) == (9, 13)
+    assert start.utcoffset() != rome(2027, 3, 27, 9).utcoffset()

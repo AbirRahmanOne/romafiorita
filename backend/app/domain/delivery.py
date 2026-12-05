@@ -1,10 +1,15 @@
 """Delivery engine — pure business logic (no FastAPI, no DB).
 
-Zones by Italian postcode (CAP), delivery types, same-day cut-off, exact-time
-minimum notice, fees, and DST-safe 15-minute slot generation in Europe/Rome.
+Rome only. Two delivery types:
 
-Values marked ``# placeholder`` are the spec's defaults (§11) until the client
-confirms real ones; they will move to an admin-editable settings table later.
+- **standard**: a date + a MORNING or EVENING shift (times, price, capacity are
+  dashboard settings);
+- **midnight**: exactly 00:00 at the *start* of the chosen date, i.e. the night
+  between the day before and that date.
+
+Cut-off (Europe/Rome): a standard shift on day D must be ordered before the
+earlier of D at the cut-off hour and the shift start; a midnight delivery on D
+before the cut-off hour on D-1. Blocked dates close both.
 """
 
 from __future__ import annotations
@@ -17,89 +22,122 @@ from zoneinfo import ZoneInfo
 
 ROME_TZ = ZoneInfo("Europe/Rome")
 
-# Rome own-rider CAP range 00118–00199 (placeholder, configurable later).
+# Rome CAPs 00118–00199: the fallback check while an area has no CAP list yet.
 ROME_CAP_MIN = 118  # placeholder
 ROME_CAP_MAX = 199  # placeholder
-SAME_DAY_CUTOFF = time(14, 0)  # placeholder [14:00]
-EXACT_MIN_NOTICE = timedelta(hours=3)  # placeholder [3h]
-WINDOW_FEE_CENTS = 500  # placeholder €[X]
-EXACT_FEE_CENTS = 900  # placeholder €[Y]
-SLOT_STEP = timedelta(minutes=15)
-SLOT_OPEN = time(7, 0)
-SLOT_CLOSE = time(23, 45)
-SLOT_CAPACITY = 3  # placeholder: seats per 15-min slot (riders available)
 RESERVATION_HOLD = timedelta(minutes=15)  # placeholder: unpaid hold lifetime
 
 _CAP_RE = re.compile(r"^\d{5}$")
 
 
-class Zone(StrEnum):
-    ROME = "ROME"
-    NATIONAL = "NATIONAL"
-
-
 class DeliveryTypeCode(StrEnum):
     STANDARD = "standard"
-    WINDOW = "window"
-    EXACT = "exact"
-    COURIER = "courier"
+    MIDNIGHT = "midnight"
 
 
-# Time fee by delivery type (single source of truth, shared with pricing).
-TIME_FEE_CENTS: dict[str, int] = {
-    DeliveryTypeCode.STANDARD: 0,
-    DeliveryTypeCode.COURIER: 0,
-    DeliveryTypeCode.WINDOW: WINDOW_FEE_CENTS,
-    DeliveryTypeCode.EXACT: EXACT_FEE_CENTS,
-}
+class Shift(StrEnum):
+    MORNING = "MORNING"
+    EVENING = "EVENING"
 
 
-def zone_for(postcode: str) -> Zone | None:
-    """Rome (00118–00199) → ROME; any other valid 5-digit CAP → NATIONAL;
-    anything that isn't a 5-digit CAP → None (rejected)."""
-    cap = postcode.strip()
-    if not _CAP_RE.match(cap):
-        return None
-    return Zone.ROME if ROME_CAP_MIN <= int(cap) <= ROME_CAP_MAX else Zone.NATIONAL
-
-
-def delivery_types(zone: Zone) -> list[DeliveryTypeCode]:
-    if zone is Zone.ROME:
-        return [
-            DeliveryTypeCode.STANDARD,
-            DeliveryTypeCode.WINDOW,
-            DeliveryTypeCode.EXACT,
-        ]
-    return [DeliveryTypeCode.COURIER]
-
-
-def same_day_cutoff(day: date) -> datetime:
-    """The Europe/Rome instant by which a same-day order must be placed."""
-    return datetime.combine(day, SAME_DAY_CUTOFF, ROME_TZ)
+MIDNIGHT_BUCKET = "MIDNIGHT"  # capacity bucket for the one midnight run per night
 
 
 @dataclass(frozen=True)
-class Slot:
-    time: str  # "HH:MM" wall-clock, Europe/Rome
-    iso: str  # full ISO-8601 with Rome offset (so the client can localise)
-    available: bool
+class ShiftConfig:
+    start: time
+    end: time
+    fee_cents: int
+    capacity: int
 
 
-def generate_slots(
-    day: date, now: datetime, *, min_notice: timedelta = EXACT_MIN_NOTICE
-) -> list[Slot]:
-    """15-minute slots 07:00–23:45 Europe/Rome for ``day``.
+@dataclass(frozen=True)
+class DeliveryConfig:
+    shifts: dict[Shift, ShiftConfig]
+    midnight_fee_cents: int
+    midnight_capacity: int
+    cutoff_hour: int
+    blocked_dates: frozenset[str]
 
-    A slot is available only if it is at least ``min_notice`` ahead of ``now``.
-    DST-safe: the open/close window (07:00–23:45) never overlaps the 02:00–03:00
-    transition, and offsets are recomputed by zoneinfo as wall-clock advances.
-    """
-    now_rome = now.astimezone(ROME_TZ)
-    cutoff = now_rome + min_notice
-    cur = datetime.combine(day, SLOT_OPEN, ROME_TZ)
-    end = datetime.combine(day, SLOT_CLOSE, ROME_TZ)
-    slots: list[Slot] = []
-    while cur <= end:
-        slots.append(Slot(cur.strftime("%H:%M"), cur.isoformat(), cur >= cutoff))
-        cur += SLOT_STEP
-    return slots
+
+def is_rome_cap(postcode: str) -> bool:
+    cap = postcode.strip()
+    return bool(_CAP_RE.match(cap)) and ROME_CAP_MIN <= int(cap) <= ROME_CAP_MAX
+
+
+def cap_in_area(postcode: str, area_postcodes: list[str]) -> bool:
+    """The area's CAP list wins once the client fills it; until then, any Rome CAP."""
+    cap = postcode.strip()
+    return cap in area_postcodes if area_postcodes else is_rome_cap(cap)
+
+
+def _at(day: date, t: time) -> datetime:
+    return datetime.combine(day, t, ROME_TZ)
+
+
+def midnight_at(day: date) -> datetime:
+    """00:00 at the start of ``day`` — the night between ``day - 1`` and ``day``."""
+    return _at(day, time(0, 0))
+
+
+def deadline(
+    cfg: DeliveryConfig, dtype: DeliveryTypeCode, day: date, shift: Shift | None
+) -> datetime:
+    """Last moment (exclusive) an order for this delivery can be placed."""
+    if dtype is DeliveryTypeCode.MIDNIGHT:
+        return _at(day - timedelta(days=1), time(cfg.cutoff_hour))
+    assert shift is not None
+    return min(_at(day, time(cfg.cutoff_hour)), _at(day, cfg.shifts[shift].start))
+
+
+def bucket(dtype: DeliveryTypeCode, shift: Shift | None) -> str:
+    """Capacity bucket name (also stored on the order as its shift)."""
+    if dtype is DeliveryTypeCode.MIDNIGHT:
+        return MIDNIGHT_BUCKET
+    assert shift is not None
+    return shift.value
+
+
+def capacity(cfg: DeliveryConfig, dtype: DeliveryTypeCode, shift: Shift | None) -> int:
+    if dtype is DeliveryTypeCode.MIDNIGHT:
+        return cfg.midnight_capacity
+    assert shift is not None
+    return cfg.shifts[shift].capacity
+
+
+def fees(
+    cfg: DeliveryConfig, dtype: DeliveryTypeCode, shift: Shift | None
+) -> tuple[int, int]:
+    """(delivery_cents, time_fee_cents): shift price, or the midnight surcharge."""
+    if dtype is DeliveryTypeCode.MIDNIGHT:
+        return 0, cfg.midnight_fee_cents
+    return (cfg.shifts[shift].fee_cents if shift else 0), 0
+
+
+def delivery_window(
+    cfg: DeliveryConfig, dtype: DeliveryTypeCode, day: date, shift: Shift | None
+) -> tuple[datetime, datetime]:
+    """When the rider arrives: the shift span, or exactly midnight."""
+    if dtype is DeliveryTypeCode.MIDNIGHT:
+        at = midnight_at(day)
+        return at, at
+    assert shift is not None
+    s = cfg.shifts[shift]
+    return _at(day, s.start), _at(day, s.end)
+
+
+def unavailable_reason(
+    cfg: DeliveryConfig,
+    dtype: DeliveryTypeCode,
+    day: date,
+    shift: Shift | None,
+    now: datetime,
+) -> str | None:
+    """Error code if this delivery can't be booked (capacity aside), else None."""
+    if dtype is DeliveryTypeCode.STANDARD and shift is None:
+        return "shift_required"
+    if day.isoformat() in cfg.blocked_dates:
+        return "date_unavailable"
+    if now >= deadline(cfg, dtype, day, shift):
+        return "cutoff_passed"
+    return None

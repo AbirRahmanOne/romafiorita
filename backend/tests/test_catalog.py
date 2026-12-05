@@ -138,3 +138,34 @@ async def test_create_requires_exactly_one_default(
     resp = await client.post(ADMIN_PRODUCTS, json=bad, headers=headers)
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "one_default_required"
+
+
+async def test_admin_list_includes_hidden_and_patch_roundtrip(owner) -> None:  # type: ignore[no-untyped-def]
+    client, h = owner
+    items = (await client.get(ADMIN_PRODUCTS)).json()["items"]
+    assert "nascosto" in {p["slug"] for p in items}  # hidden is listed for admins
+
+    r = await client.patch(
+        f"{ADMIN_PRODUCTS}/rose-di-roma",
+        json={
+            "is_active": False,
+            "images": ["https://x/y.png"],
+            "variants": [{"tier": "STANDARD", "price_cents": 1234, "is_active": False}],
+        },
+        headers=h,
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["is_active"] is False and body["images"] == ["https://x/y.png"]
+    std = next(v for v in body["variants"] if v["tier"] == "STANDARD")
+    assert std["price_cents"] == 1234 and std["is_active"] is False
+    # hidden products vanish from the public catalog
+    slugs = {p["slug"] for p in (await client.get(PRODUCTS)).json()["items"]}
+    assert "rose-di-roma" not in slugs
+
+
+async def test_admin_patch_unknown_slug_404(owner) -> None:  # type: ignore[no-untyped-def]
+    client, h = owner
+    url = f"{ADMIN_PRODUCTS}/nope"
+    r = await client.patch(url, json={"is_active": True}, headers=h)
+    assert r.status_code == 404

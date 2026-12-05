@@ -14,9 +14,7 @@ async def rate_limited() -> AsyncIterator[None]:
     app.state.rate_limiter = None
 
 
-async def test_verify_is_rate_limited(
-    client: AsyncClient, rate_limited: None
-) -> None:
+async def test_verify_is_rate_limited(client: AsyncClient, rate_limited: None) -> None:
     body = {"order_number": "RF-2026-00001", "email": "x@example.com"}
     for _ in range(5):  # limit=5
         assert (await client.post("/v1/verify", json=body)).status_code == 200

@@ -7,8 +7,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from app.domain.delivery import TIME_FEE_CENTS
-
 
 @dataclass(frozen=True)
 class QuoteLine:
@@ -26,16 +24,18 @@ class Quote:
     currency: str = "EUR"
 
 
-def compute_quote(lines: Sequence[QuoteLine], delivery_type: str = "standard") -> Quote:
-    """variant + add-ons per line, × quantity, + time fee. Delivery is all-in (0)."""
+def compute_quote(
+    lines: Sequence[QuoteLine], delivery_cents: int = 0, time_fee_cents: int = 0
+) -> Quote:
+    """variant + add-ons per line, × quantity, + delivery (shift price) + time fee
+    (midnight surcharge). Fees come from ``delivery.fees`` (dashboard settings)."""
     subtotal = sum(
         (line.unit_price_cents + sum(line.addon_prices_cents)) * line.quantity
         for line in lines
     )
-    time_fee = TIME_FEE_CENTS.get(delivery_type, 0)
     return Quote(
         subtotal_cents=subtotal,
-        delivery_cents=0,
-        time_fee_cents=time_fee,
-        total_cents=subtotal + time_fee,
+        delivery_cents=delivery_cents,
+        time_fee_cents=time_fee_cents,
+        total_cents=subtotal + delivery_cents + time_fee_cents,
     )
