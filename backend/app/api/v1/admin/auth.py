@@ -65,17 +65,29 @@ def _set_session_cookies(response: Response, staff: Staff, jti: str) -> None:
     refresh = security.create_refresh_token(staff.id, jti)
     refresh_age = settings.refresh_token_ttl_days * 86400
     _cookie(
-        response, ACCESS_COOKIE, access, path="/",
-        max_age=settings.access_token_ttl_minutes * 60, httponly=True,
+        response,
+        ACCESS_COOKIE,
+        access,
+        path="/",
+        max_age=settings.access_token_ttl_minutes * 60,
+        httponly=True,
     )
     _cookie(
-        response, REFRESH_COOKIE, refresh, path=_REFRESH_PATH,
-        max_age=refresh_age, httponly=True,
+        response,
+        REFRESH_COOKIE,
+        refresh,
+        path=_REFRESH_PATH,
+        max_age=refresh_age,
+        httponly=True,
     )
     # Not httpOnly: the SPA reads it and echoes it in the X-CSRF-Token header.
     _cookie(
-        response, CSRF_COOKIE, security.new_csrf_token(), path="/",
-        max_age=refresh_age, httponly=False,
+        response,
+        CSRF_COOKIE,
+        security.new_csrf_token(),
+        path="/",
+        max_age=refresh_age,
+        httponly=False,
     )
 
 
@@ -92,7 +104,8 @@ async def login(
     response: Response,
     session: AsyncSession = Depends(get_session),
 ) -> Staff:
-    staff = await session.scalar(select(Staff).where(Staff.email == data.email))
+    email = data.email.lower()
+    staff = await session.scalar(select(Staff).where(Staff.email == email))
     now = datetime.now(UTC)
 
     # SQLite returns naive datetimes; stored values are UTC.
@@ -109,8 +122,10 @@ async def login(
             },
         )
 
-    if staff is None or not staff.is_active or not security.verify_password(
-        staff.hashed_password, data.password
+    if (
+        staff is None
+        or not staff.is_active
+        or not security.verify_password(staff.hashed_password, data.password)
     ):
         if staff is not None:
             staff.failed_login_count += 1

@@ -13,9 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domain.delivery import RESERVATION_HOLD
-from app.models import Order, OrderEvent, OrderStatus, Reminder
+from app.models import Order, OrderEvent, OrderStatus, Payment, Reminder
 from app.notifications.service import notify_occasion_reminder
+from app.payments import PaymentProvider, get_payment_provider
+from app.repositories import orders as orders_repo
 from app.repositories import slots as slot_repo
+from app.services.payment_events import after_authorized, apply_authorized
 
 # Occasion reminders fire this many days before the date (spec §G).
 REMINDER_LEAD_DAYS = (7, 2)
@@ -26,11 +29,17 @@ def _aware(dt: datetime) -> datetime:
 
 
 async def expire_stale_holds(
-    session: AsyncSession, now: datetime | None = None
+    session: AsyncSession,
+    now: datetime | None = None,
+    provider: PaymentProvider | None = None,
 ) -> int:
     """Release slot holds for orders stuck in PENDING_PAYMENT past the hold window
-    (unpaid checkouts), and mark them EXPIRED."""
+    (unpaid checkouts), and mark them EXPIRED.
+
+    Safety net for a missed Stripe webhook: ask the provider first, and if the card
+    was actually authorised move the order to NEW instead of expiring it."""
     now = now or datetime.now(UTC)
+    provider = provider or get_payment_provider()
     threshold = now - RESERVATION_HOLD
     orders = (
         await session.scalars(
@@ -38,11 +47,24 @@ async def expire_stale_holds(
         )
     ).all()
     expired = 0
+    recovered: list[Order] = []
     for order in orders:
         if _aware(order.created_at) >= threshold:
             continue
-        if order.slot_start and order.delivery_date:
-            await slot_repo.release_slot(session, order.delivery_date, order.slot_start)
+        payment = await session.scalar(
+            select(Payment)
+            .where(Payment.order_id == order.id)
+            .order_by(Payment.id.desc())
+        )
+        if payment and payment.stripe_payment_intent_id:
+            intent = await provider.retrieve(payment.stripe_payment_intent_id)
+            if intent.status == "authorized" and apply_authorized(
+                session, order, payment
+            ):
+                recovered.append(order)
+                continue
+        if order.delivery_shift and order.delivery_date:
+            await slot_repo.release(session, order.delivery_date, order.delivery_shift)
         order.status = OrderStatus.EXPIRED
         session.add(
             OrderEvent(
@@ -54,8 +76,13 @@ async def expire_stale_holds(
             )
         )
         expired += 1
-    if expired:
+    if expired or recovered:
         await session.commit()
+    for order in recovered:
+        # Reload with relationships eager-loaded: notifications read customer/items.
+        loaded = await orders_repo.get_by_id(session, order.id)
+        if loaded is not None:
+            await after_authorized(loaded)
     return expired
 
 
@@ -86,9 +113,7 @@ async def send_due_occasion_reminders(
     return sent
 
 
-async def anonymise_old_recipients(
-    session: AsyncSession, cutoff: datetime
-) -> int:
+async def anonymise_old_recipients(session: AsyncSession, cutoff: datetime) -> int:
     """GDPR retention: strip recipient address/phone and card messages from
     delivered orders older than ``cutoff``."""
     orders = (

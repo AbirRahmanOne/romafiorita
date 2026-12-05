@@ -20,13 +20,23 @@ class Settings(BaseSettings):
         "https://romafiorita.com",
         "https://admin.romafiorita.com",
         "http://localhost:3000",
+        "http://localhost:3001",
     ]
 
     # Secrets — placeholders; set real values via env, never commit.
     jwt_secret: str = DEFAULT_JWT_SECRET
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
+    stripe_api_version: str = ""  # empty → account default
     resend_api_key: str = ""
+
+    # Product / bouquet images on S3. Empty bucket → mock signer (dev/tests).
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    aws_region: str = "eu-central-1"
+    s3_bucket: str = ""
+    # Public base for stored URLs (CloudFront/custom domain). Default: the S3 URL.
+    s3_public_base: str = ""
 
     # Auth / cookies.
     access_token_ttl_minutes: int = 15
@@ -39,6 +49,9 @@ class Settings(BaseSettings):
     max_request_bytes: int = 1_000_000
 
     # Public storefront base for pay links / QR codes.
+    # Storefront origin used in emailed links (password reset).
+    storefront_url: str = "http://localhost:3000"
+
     pay_base_url: str = "https://romafiorita.com/pay"
 
     # GDPR retention: anonymise delivered-order PII older than this.
@@ -60,9 +73,7 @@ class Settings(BaseSettings):
         if url.startswith("postgres://"):
             self.database_url = url.replace("postgres://", "postgresql+asyncpg://", 1)
         elif url.startswith("postgresql://"):
-            self.database_url = url.replace(
-                "postgresql://", "postgresql+asyncpg://", 1
-            )
+            self.database_url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
         return self
 
     @model_validator(mode="after")

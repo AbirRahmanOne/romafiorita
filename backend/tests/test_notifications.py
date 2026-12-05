@@ -34,10 +34,9 @@ async def test_transitions_send_matching_emails(
     emails.sent.clear()  # ignore the order_received from checkout
     await client.post(f"{ORDERS}/{oid}/accept", headers=h)
     await client.post(f"{ORDERS}/{oid}/photo", headers=h, json={"url": "x"})
-    await client.post(f"{ORDERS}/{oid}/send-photo", headers=h)
     templates = [m.template for m in emails.sent]
-    # accept -> accepted; photo -> none; send-photo -> photo_sent
-    assert templates == ["accepted.v1", "photo_sent.v1"]
+    # accept -> accepted; the optional photo upload sends nothing
+    assert templates == ["accepted.v1"]
 
 
 async def test_italian_locale(

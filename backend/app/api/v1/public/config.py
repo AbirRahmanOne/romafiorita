@@ -25,8 +25,7 @@ async def public_settings(
     data = await svc.get_settings(session)
     # Public view excludes notification_recipients and business identity.
     return PublicSettings(
-        zones=data["zones"],
-        slot_pricing=data["slot_pricing"],
         cutoffs=data["cutoffs"],
         blocked_dates=data["blocked_dates"],
+        delivery=data["delivery"],
     )

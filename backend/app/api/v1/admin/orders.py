@@ -5,7 +5,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps import csrf_protect, get_current_staff
 from app.domain.orders import PaymentEffect, TransitionError, resolve
-from app.models import Order, OrderEvent, OrderStatus, Payment, PaymentStatus, Staff
+from app.models import (
+    Order,
+    OrderEvent,
+    OrderItem,
+    OrderStatus,
+    Payment,
+    PaymentStatus,
+    Staff,
+    StaffRole,
+)
 from app.notifications.service import notify_order
 from app.notifications.templates import NotificationKind
 from app.payments import PaymentProvider, get_payment_provider
@@ -16,6 +25,7 @@ from app.schemas import (
     AdminOrderItem,
     AdminOrderListResponse,
     AdminOrderRead,
+    OrderAddon,
     OrderEventRead,
     PhotoBody,
     RefundBody,
@@ -54,6 +64,17 @@ _NOTIFY = {
 }
 
 
+def _item_image(item: OrderItem) -> str | None:
+    """The ordered tier's photo, else the product's first (as the storefront does)."""
+    for images in (
+        item.variant and item.variant.images,
+        item.product and item.product.images,
+    ):
+        if images:
+            return images[0]
+    return None
+
+
 def _serialize(order: Order) -> AdminOrderRead:
     c, r = order.customer, order.recipient
     return AdminOrderRead(
@@ -66,9 +87,16 @@ def _serialize(order: Order) -> AdminOrderRead:
         recipient_name=r.name if r else None,
         recipient_address=r.address_line if r else None,
         recipient_cap=r.cap if r else None,
+        recipient_city=r.city if r else None,
+        recipient_phone=r.phone if r else None,
+        recipient_notes=r.notes if r else None,
+        recipient_address_type=r.address_type if r else None,
         delivery_type=order.delivery_type.value,
+        delivery_shift=order.delivery_shift,
+        delivery_area=order.delivery_area_name,
         delivery_date=order.delivery_date,
         slot_start=order.slot_start,
+        slot_end=order.slot_end,
         total_cents=order.total_cents,
         currency=order.currency,
         card_message=order.card_message,
@@ -80,6 +108,9 @@ def _serialize(order: Order) -> AdminOrderRead:
                 tier=i.tier_snapshot,
                 quantity=i.quantity,
                 unit_price_cents=i.unit_price_cents,
+                addons=[OrderAddon(**a) for a in i.addons],
+                slug=i.product.slug if i.product else None,
+                image=_item_image(i),
             )
             for i in order.items
         ],
@@ -114,23 +145,21 @@ async def _run_effect(
 ) -> None:
     if effect is PaymentEffect.NONE:
         return
-    payment = await session.scalar(
-        select(Payment).where(Payment.order_id == order.id)
-    )
+    payment = await session.scalar(select(Payment).where(Payment.order_id == order.id))
     intent_id = payment.stripe_payment_intent_id if payment else None
     if intent_id is None:
         return
     if effect is PaymentEffect.CAPTURE:
-        provider.capture(intent_id)
+        await provider.capture(intent_id)
         if payment:
             payment.status = PaymentStatus.CAPTURED
     elif effect is PaymentEffect.CANCEL:
-        provider.cancel(intent_id)
+        await provider.cancel(intent_id)
         if payment:
             payment.status = PaymentStatus.CANCELLED
         await _release_slot(session, order)
     elif effect is PaymentEffect.REFUND:
-        provider.refund(intent_id, amount_cents=refund_cents)
+        await provider.refund(intent_id, amount_cents=refund_cents)
         if payment:
             payment.status = (
                 PaymentStatus.PARTIALLY_REFUNDED
@@ -140,8 +169,8 @@ async def _run_effect(
 
 
 async def _release_slot(session: AsyncSession, order: Order) -> None:
-    if order.slot_start and order.delivery_date:
-        await slot_repo.release_slot(session, order.delivery_date, order.slot_start)
+    if order.delivery_shift and order.delivery_date:
+        await slot_repo.release(session, order.delivery_date, order.delivery_shift)
 
 
 async def _transition(
@@ -202,9 +231,7 @@ async def list_orders(
             ) from exc
     orders = await repo.list_orders(session, status=status_enum, query=q)
     counts = await repo.status_counts(session)
-    return AdminOrderListResponse(
-        items=[_serialize(o) for o in orders], counts=counts
-    )
+    return AdminOrderListResponse(items=[_serialize(o) for o in orders], counts=counts)
 
 
 @router.get("/{order_id}", response_model=AdminOrderRead)
@@ -216,17 +243,48 @@ async def get_order(
     return _serialize(await _get_or_404(session, order_id))
 
 
+_PHOTO_OK = {
+    OrderStatus.NEW,
+    OrderStatus.ACCEPTED,
+    OrderStatus.AWAITING_PHOTO,
+    OrderStatus.PHOTO_SENT,
+    OrderStatus.APPROVED,
+    OrderStatus.OUT_FOR_DELIVERY,
+}
+
+
 @router.post("/{order_id}/photo", response_model=AdminOrderRead, dependencies=[_csrf])
 async def upload_photo(
     order_id: int,
     body: PhotoBody,
     session: AsyncSession = Depends(get_session),
-    provider: PaymentProvider = Depends(get_payment_provider),
     staff: Staff = Depends(get_current_staff),
 ) -> AdminOrderRead:
+    """Attach an optional workshop photo. Never changes the order status."""
+    if staff.role not in (StaffRole.OWNER, StaffRole.MANAGER, StaffRole.FLORIST):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "forbidden", "message": "Not allowed for this role."},
+        )
     order = await _get_or_404(session, order_id)
+    if order.status not in _PHOTO_OK:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "invalid_state",
+                "message": f"Can't add a photo to an order in state {order.status}.",
+            },
+        )
     order.bouquet_photo = body.url
-    await _transition(session, provider, order, "photo", staff)
+    order.events.append(
+        OrderEvent(
+            actor=staff.email,
+            from_status=order.status,
+            to_status=order.status,
+            note="photo uploaded",
+        )
+    )
+    await session.commit()
     return _serialize(order)
 
 

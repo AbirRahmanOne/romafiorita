@@ -4,10 +4,11 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Customer, Order, OrderStatus, Recipient
+from app.models import Customer, Order, OrderItem, OrderStatus, Recipient
 
 _EAGER = (
-    selectinload(Order.items),
+    selectinload(Order.items).selectinload(OrderItem.product),
+    selectinload(Order.items).selectinload(OrderItem.variant),
     selectinload(Order.events),
     selectinload(Order.customer),
     selectinload(Order.recipient),
@@ -23,6 +24,12 @@ async def get_by_id(session: AsyncSession, order_id: int) -> Order | None:
 async def get_by_token_hash(session: AsyncSession, token_hash: str) -> Order | None:
     return await session.scalar(
         select(Order).where(Order.track_token_hash == token_hash).options(*_EAGER)
+    )
+
+
+async def get_by_number(session: AsyncSession, number: str) -> Order | None:
+    return await session.scalar(
+        select(Order).where(Order.number == number).options(*_EAGER)
     )
 
 

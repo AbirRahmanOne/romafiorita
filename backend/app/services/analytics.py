@@ -27,7 +27,16 @@ PAID = {
     OrderStatus.OUT_FOR_DELIVERY,
     OrderStatus.DELIVERED,
 }
-AWAITING_PHOTO = {OrderStatus.ACCEPTED, OrderStatus.AWAITING_PHOTO}
+# Photo is optional now, but approved orders still without one are worth a reminder.
+AWAITING_PHOTO = {
+    OrderStatus.ACCEPTED,
+    OrderStatus.AWAITING_PHOTO,
+    OrderStatus.APPROVED,
+}
+
+# Delivery schedule: confirmed orders for today + the next days.
+SCHEDULE_DAYS = 7
+SCHEDULED = PAID | {OrderStatus.NEW, OrderStatus.PROBLEM}
 
 
 def _aware(dt: datetime) -> datetime:
@@ -56,6 +65,11 @@ def _dash_order(o: Order) -> dict[str, Any]:
         "number": o.number,
         "status": o.status.value,
         "recipient_name": o.recipient.name if o.recipient else None,
+        "product": o.items[0].name_snapshot if o.items else None,
+        "delivery_date": o.delivery_date,
+        "delivery_type": o.delivery_type.value,
+        "delivery_shift": o.delivery_shift,
+        "delivery_area": o.delivery_area_name,
         "slot_start": o.slot_start,
         "total_cents": o.total_cents,
         "bouquet_photo": o.bouquet_photo,
@@ -103,16 +117,24 @@ async def compute_dashboard(session: AsyncSession) -> dict[str, Any]:
     pending = (
         await session.scalars(
             select(Order)
-            .where(Order.status.in_(AWAITING_PHOTO))
-            .options(selectinload(Order.recipient))
+            .where(
+                Order.status.in_(AWAITING_PHOTO),
+                Order.bouquet_photo.is_(None),
+            )
+            .options(selectinload(Order.recipient), selectinload(Order.items))
         )
     ).all()
+    # Upcoming week, grouped by the admin as date → Morning / Evening / Midnight.
     schedule = (
         await session.scalars(
             select(Order)
-            .where(Order.delivery_date == today)
-            .order_by(Order.slot_start)
-            .options(selectinload(Order.recipient))
+            .where(
+                Order.delivery_date >= today,
+                Order.delivery_date < today + timedelta(days=SCHEDULE_DAYS),
+                Order.status.in_(SCHEDULED),
+            )
+            .order_by(Order.delivery_date, Order.slot_start)
+            .options(selectinload(Order.recipient), selectinload(Order.items))
         )
     ).all()
     delivered = (

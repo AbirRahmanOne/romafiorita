@@ -2,9 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
+from app.domain import delivery
+from app.domain.delivery import DeliveryTypeCode, Shift
 from app.domain.pricing import QuoteLine, compute_quote
 from app.repositories import catalog as repo
 from app.schemas import CartQuoteRequest, CartQuoteResponse
+from app.services import settings as settings_svc
 
 router = APIRouter(prefix="/v1/cart", tags=["cart"])
 
@@ -47,7 +50,13 @@ async def quote(
             )
         )
 
-    q = compute_quote(lines, body.delivery_type)
+    cfg = settings_svc.delivery_config(await settings_svc.get_settings(session))
+    delivery_cents, time_fee_cents = delivery.fees(
+        cfg,
+        DeliveryTypeCode(body.delivery_type),
+        Shift(body.delivery_shift) if body.delivery_shift else None,
+    )
+    q = compute_quote(lines, delivery_cents, time_fee_cents)
     return CartQuoteResponse(
         subtotal_cents=q.subtotal_cents,
         delivery_cents=q.delivery_cents,

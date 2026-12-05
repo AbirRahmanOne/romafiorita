@@ -36,7 +36,7 @@ docker-compose.yml   Postgres 16 + Redis + api, for local dev.
 
 - Storefront `romafiorita.com` (www → apex) · Admin `admin.romafiorita.com` · API
   `api.romafiorita.com`
-- Email from `ordini@romafiorita.com` (display "Roma Fiorita"), reply-to `info@romafiorita.com`.
+- Email from `ordini@romafiorita.com` (display "Roma Fiorita"), reply-to `ciao@romafiorita.com`.
 
 ## Run / test / lint
 

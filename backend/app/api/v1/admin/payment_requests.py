@@ -15,9 +15,7 @@ from app.schemas import (
 from app.services import payment_requests as svc
 from app.services.pdf import generate_payment_request_pdf
 
-router = APIRouter(
-    prefix="/v1/admin/payment-requests", tags=["admin-payment-requests"]
-)
+router = APIRouter(prefix="/v1/admin/payment-requests", tags=["admin-payment-requests"])
 
 _can = Depends(require_roles(StaffRole.OWNER, StaffRole.MANAGER))
 _csrf = Depends(csrf_protect)
@@ -89,9 +87,7 @@ async def list_requests(
     return PaymentRequestListResponse(items=[_serialize(pr) for pr in rows])
 
 
-@router.patch(
-    "/{pr_id}", response_model=PaymentRequestRead, dependencies=[_can, _csrf]
-)
+@router.patch("/{pr_id}", response_model=PaymentRequestRead, dependencies=[_can, _csrf])
 async def update(
     pr_id: int,
     data: PaymentRequestUpdate,
@@ -148,9 +144,7 @@ async def duplicate(
 
 
 @router.get("/{pr_id}/pdf", dependencies=[_can])
-async def pdf(
-    pr_id: int, session: AsyncSession = Depends(get_session)
-) -> Response:
+async def pdf(pr_id: int, session: AsyncSession = Depends(get_session)) -> Response:
     pr = await _get_or_404(session, pr_id)
     if pr.status in (PaymentRequestStatus.PAID, PaymentRequestStatus.CANCELLED):
         raise HTTPException(
@@ -165,7 +159,5 @@ async def pdf(
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'inline; filename="{pr.order.number}.pdf"'
-        },
+        headers={"Content-Disposition": f'inline; filename="{pr.order.number}.pdf"'},
     )

@@ -9,7 +9,7 @@ Conventions (see .claude/skills/backend-api-conventions):
 from __future__ import annotations
 
 import enum
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -23,9 +23,9 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    Time,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -87,10 +87,16 @@ class OrderStatus(enum.StrEnum):
 
 
 class DeliveryType(enum.StrEnum):
-    ROME_SAME_DAY = "ROME_SAME_DAY"
-    ROME_WINDOW = "ROME_WINDOW"
-    ROME_EXACT = "ROME_EXACT"
-    NATIONAL_COURIER = "NATIONAL_COURIER"
+    STANDARD = "STANDARD"  # a date + MORNING / EVENING shift
+    EXACT_MIDNIGHT = "EXACT_MIDNIGHT"  # exactly 00:00 at the start of the date
+
+
+class DeliveryShift(enum.StrEnum):
+    """Capacity buckets. MIDNIGHT is the EXACT_MIDNIGHT bucket (one per night)."""
+
+    MORNING = "MORNING"
+    EVENING = "EVENING"
+    MIDNIGHT = "MIDNIGHT"
 
 
 class PaymentRequestStatus(enum.StrEnum):
@@ -142,6 +148,18 @@ class Customer(Base, TimestampMixin):
     phone: Mapped[str | None] = mapped_column(String(32))  # E.164
     country: Mapped[str | None] = mapped_column(String(2))  # ISO-3166 alpha-2
     locale: Mapped[str] = mapped_column(String(2), default="it")
+    # Set only for registered accounts; guest checkouts leave it null.
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+
+    __table_args__ = (
+        Index(
+            "uq_customers_account_email",
+            "email",
+            unique=True,
+            postgresql_where=text("password_hash IS NOT NULL"),
+            sqlite_where=text("password_hash IS NOT NULL"),
+        ),
+    )
 
     recipients: Mapped[list[Recipient]] = relationship(back_populates="customer")
     orders: Mapped[list[Order]] = relationship(back_populates="customer")
@@ -161,6 +179,8 @@ class Recipient(Base, TimestampMixin):
     cap: Mapped[str] = mapped_column(String(5), index=True)  # Italian postcode
     city: Mapped[str] = mapped_column(String(128))
     address_type: Mapped[str] = mapped_column(String(32), default="residential")
+    # Buzzer name (citofono), floor, apartment, access instructions for the rider.
+    notes: Mapped[str | None] = mapped_column(String(500))
 
     customer: Mapped[Customer | None] = relationship(back_populates="recipients")
 
@@ -179,6 +199,7 @@ class Product(Base, TimestampMixin):
     subtitle_en: Mapped[str | None] = mapped_column(String(255))
     occasion: Mapped[str | None] = mapped_column(String(64), index=True)
     category: Mapped[str | None] = mapped_column(String(64), index=True)
+    flower_type: Mapped[str | None] = mapped_column(String(64), index=True)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
     images: Mapped[list[str]] = mapped_column(JSON, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -230,44 +251,38 @@ class AddOn(Base, TimestampMixin):
 # --- Delivery config -----------------------------------------------------
 
 
-class DeliveryZone(Base, TimestampMixin):
-    __tablename__ = "delivery_zones"
+class DeliveryArea(Base, TimestampMixin):
+    """A Rome area the riders cover (admin-managed). ``postcodes`` stays empty
+    until the client supplies them; when filled, the recipient CAP must match."""
+
+    __tablename__ = "delivery_areas"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(128))
-    cap_prefix: Mapped[str] = mapped_column(String(5), index=True)  # e.g. "001"
-    delivery_type: Mapped[DeliveryType] = mapped_column(Enum(DeliveryType))
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-
-
-class TimeSlotRule(Base, TimestampMixin):
-    __tablename__ = "time_slot_rules"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    delivery_type: Mapped[DeliveryType] = mapped_column(Enum(DeliveryType))
-    step_minutes: Mapped[int] = mapped_column(Integer, default=15)
-    capacity_per_rider: Mapped[int] = mapped_column(Integer, default=1)
-    # Same-day cutoff (Europe/Rome). Placeholder default 14:00.
-    cutoff_time: Mapped[time | None] = mapped_column(Time)
-    # Minimum notice for ROME_EXACT. Placeholder default 180 min (3h).
-    exact_min_notice_minutes: Mapped[int] = mapped_column(Integer, default=180)
-    window_fee_cents: Mapped[int] = mapped_column(Integer, default=0)
-    exact_fee_cents: Mapped[int] = mapped_column(Integer, default=0)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name_it: Mapped[str] = mapped_column(String(128))
+    name_en: Mapped[str] = mapped_column(String(128))
+    active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    postcodes: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
 
 
 class SlotCapacity(Base, TimestampMixin):
-    """One counter row per (date, slot). ``held_count`` is bumped atomically at
+    """One counter row per (date, shift). ``held_count`` is bumped atomically at
     booking via UPDATE … WHERE held_count < capacity, so concurrent checkouts
     can never overbook (see repositories/slots.py)."""
 
     __tablename__ = "slot_capacity"
-    __table_args__ = (
-        UniqueConstraint("slot_date", "slot_start", name="uq_slot"),
-    )
+    __table_args__ = (UniqueConstraint("slot_date", "shift", name="uq_slot_shift"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     slot_date: Mapped[date] = mapped_column(Date, index=True)
-    slot_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    shift: Mapped[str | None] = mapped_column(String(16))  # DeliveryShift value
+    # Legacy (pre-shift) exact-time counters only; new rows leave it null.
+    slot_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     capacity: Mapped[int] = mapped_column(Integer)
     held_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
@@ -298,6 +313,13 @@ class Order(Base, TimestampMixin):
     recipient_id: Mapped[int | None] = mapped_column(ForeignKey("recipients.id"))
 
     delivery_type: Mapped[DeliveryType] = mapped_column(Enum(DeliveryType))
+    # Pre-2026-12 type (ROME_WINDOW…) kept for history + a lossless downgrade.
+    legacy_delivery_type: Mapped[str | None] = mapped_column(String(32))
+    delivery_shift: Mapped[str | None] = mapped_column(String(16))  # DeliveryShift
+    delivery_area_id: Mapped[int | None] = mapped_column(
+        ForeignKey("delivery_areas.id", ondelete="SET NULL")
+    )
+    delivery_area_name: Mapped[str | None] = mapped_column(String(128))  # snapshot
     delivery_date: Mapped[date | None] = mapped_column(Date, index=True)
     slot_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     slot_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -334,15 +356,20 @@ class OrderItem(Base):
     product_id: Mapped[int | None] = mapped_column(
         ForeignKey("products.id"), index=True
     )
-    variant_id: Mapped[int | None] = mapped_column(
-        ForeignKey("product_variants.id")
-    )
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id"))
     name_snapshot: Mapped[str] = mapped_column(String(255))
     tier_snapshot: Mapped[str | None] = mapped_column(String(16))
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     unit_price_cents: Mapped[int] = mapped_column(Integer)
+    # Snapshot of the chosen add-ons: [{code, name, price_cents}] (price per unit).
+    addons: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
 
     order: Mapped[Order] = relationship(back_populates="items")
+    # Read-only: lets the admin drawer show the photo of the ordered tier/product.
+    product: Mapped[Product | None] = relationship(viewonly=True)
+    variant: Mapped[ProductVariant | None] = relationship(viewonly=True)
 
 
 class OrderEvent(Base):

@@ -6,6 +6,7 @@ Keep this framework-free: no FastAPI, no DB. Request-level wiring lives in
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -49,6 +50,37 @@ def create_refresh_token(staff_id: int, jti: str) -> str:
         {"sub": str(staff_id), "jti": jti, "type": "refresh"},
         timedelta(days=settings.refresh_token_ttl_days),
     )
+
+
+def create_customer_token(customer_id: int) -> str:
+    return _encode(
+        {"sub": str(customer_id), "type": "customer"},
+        timedelta(days=settings.refresh_token_ttl_days),
+    )
+
+
+RESET_TTL = timedelta(minutes=30)
+
+
+def password_fingerprint(password_hash: str) -> str:
+    """Changes whenever the password does, so a reset link dies once it is used."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def create_reset_token(customer_id: int, password_hash: str) -> str:
+    return _encode(
+        {
+            "sub": str(customer_id),
+            "type": "pwreset",
+            "fp": password_fingerprint(password_hash),
+        },
+        RESET_TTL,
+    )
+
+
+# Verified against when the account doesn't exist, so login takes the same time
+# whether or not the email is registered.
+DUMMY_HASH = _hasher.hash("not-a-real-password")
 
 
 class TokenError(Exception):

@@ -34,7 +34,7 @@ async def test_resend_posts_expected_payload() -> None:
     assert body["from"].startswith("Roma Fiorita <")
     assert body["subject"] == _MSG.subject
     assert body["text"] == "Thank you!"
-    assert body["reply_to"] == "info@romafiorita.com"
+    assert body["reply_to"] == "ciao@romafiorita.com"
 
 
 async def test_resend_retries_then_dead_letters() -> None:
@@ -45,9 +45,7 @@ async def test_resend_retries_then_dead_letters() -> None:
         return httpx.Response(500)
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = ResendProvider(
-        "re_test", client=client, max_attempts=3, backoff_base=0
-    )
+    provider = ResendProvider("re_test", client=client, max_attempts=3, backoff_base=0)
     # Must not raise into the caller — dead-letters after exhausting retries.
     await provider.send(_MSG)
     await client.aclose()

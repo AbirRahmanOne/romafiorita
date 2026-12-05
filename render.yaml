@@ -1,5 +1,8 @@
 # Render blueprint — API + arq worker + Postgres + Redis, Frankfurt.
-# Deploy: connect this repo as a Blueprint in the Render dashboard.
+# Deploy: Render dashboard → New → Blueprint → this repo. Step-by-step: docs/runbook.md.
+#
+# `sync: false` vars are secrets: Render asks for them when the blueprint is first
+# created (leave optional ones blank) and they live only in the dashboard, never in git.
 
 databases:
   - name: romafiorita-db
@@ -8,6 +11,8 @@ databases:
     postgresMajorVersion: "16"
 
 services:
+  # arq broker + cron. The API runs without it, but then unpaid checkouts never release
+  # their delivery slot and missed Stripe webhooks are never recovered.
   - type: redis
     name: romafiorita-redis
     region: frankfurt
@@ -18,14 +23,18 @@ services:
     name: romafiorita-api
     runtime: python
     region: frankfurt
-    plan: starter
+    plan: starter  # paid: free instances sleep
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    preDeployCommand: alembic upgrade head
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    # Migrate, then create the first OWNER (no-op once one exists / vars unset).
+    preDeployCommand: alembic upgrade head && python -m scripts.create_owner
+    # Proxy headers: real client IP (rate limits) + https scheme behind Render's proxy.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
     healthCheckPath: /healthz
     autoDeploy: true
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"  # same as CI
       - key: ENVIRONMENT
         value: production
       - key: DATABASE_URL
@@ -40,13 +49,37 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: COOKIE_DOMAIN
-        value: .romafiorita.com
-      - key: PAY_BASE_URL
-        value: https://romafiorita.com/pay
+        value: .romafiorita.com  # api., admin. and the storefront share login cookies
       - key: CORS_ORIGINS
         value: '["https://romafiorita.com","https://www.romafiorita.com","https://admin.romafiorita.com"]'
-      # Set when the services are configured (dashboard, not in git):
-      # STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY
+      - key: STOREFRONT_URL
+        value: https://romafiorita.com
+      - key: PAY_BASE_URL
+        value: https://romafiorita.com/pay
+      # First admin login (see scripts/create_owner.py). Remove the password after deploy.
+      - key: BOOTSTRAP_OWNER_EMAIL
+        sync: false
+      - key: BOOTSTRAP_OWNER_PASSWORD
+        sync: false
+      # Stripe (test keys while testing). Webhook: https://api.romafiorita.com/webhooks/stripe
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      # Product photo uploads (S3). Leave blank to use the mock signer (no real uploads).
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_PUBLIC_BASE
+        sync: false
+      # Optional: blank = emails are not sent (fine for testing).
+      - key: RESEND_API_KEY
+        sync: false
 
   - type: worker
     name: romafiorita-worker
@@ -57,6 +90,8 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: arq app.workers.arq.WorkerSettings
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
       - key: ENVIRONMENT
         value: production
       - key: DATABASE_URL
@@ -73,3 +108,17 @@ services:
           type: web
           name: romafiorita-api
           envVarKey: JWT_SECRET
+      - key: STOREFRONT_URL
+        value: https://romafiorita.com
+      # Read from the API so they can never differ: the expiry job asks Stripe before
+      # expiring an order; with no key it would use the mock and expire paid orders.
+      - key: STRIPE_SECRET_KEY
+        fromService:
+          type: web
+          name: romafiorita-api
+          envVarKey: STRIPE_SECRET_KEY
+      - key: RESEND_API_KEY
+        fromService:
+          type: web
+          name: romafiorita-api
+          envVarKey: RESEND_API_KEY

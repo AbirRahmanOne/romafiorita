@@ -8,9 +8,7 @@ async def test_products_etag_and_304(client: AsyncClient) -> None:
     assert etag
     assert "max-age" in r1.headers["cache-control"]
     # Same ETag -> 304 Not Modified.
-    r2 = await client.get(
-        "/v1/catalog/products", headers={"If-None-Match": etag}
-    )
+    r2 = await client.get("/v1/catalog/products", headers={"If-None-Match": etag})
     assert r2.status_code == 304
 
 

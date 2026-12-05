@@ -34,38 +34,54 @@ class Transition:
     roles: frozenset[StaffRole]
     effect: PaymentEffect = PaymentEffect.NONE
     requires_photo: bool = False
+    # Pre-simplification states that may still use this action (old orders).
+    also_from: frozenset[OrderStatus] = frozenset()
 
 
 # action -> transition. "authorize" is system-only (payment authorised).
 TRANSITIONS: dict[str, Transition] = {
-    "authorize": Transition(
-        OrderStatus.PENDING_PAYMENT, OrderStatus.NEW, frozenset()
-    ),
+    "authorize": Transition(OrderStatus.PENDING_PAYMENT, OrderStatus.NEW, frozenset()),
+    # Flow is NEW → APPROVED → OUT_FOR_DELIVERY → DELIVERED. The photo states are
+    # legacy: kept so old orders still resolve, no longer part of the happy path.
     "accept": Transition(
-        OrderStatus.NEW, OrderStatus.ACCEPTED, frozenset({OWNER, MANAGER}),
+        OrderStatus.NEW,
+        OrderStatus.APPROVED,
+        frozenset({OWNER, MANAGER}),
         effect=PaymentEffect.CAPTURE,
     ),
     "decline": Transition(
-        OrderStatus.NEW, OrderStatus.DECLINED, frozenset({OWNER, MANAGER}),
+        OrderStatus.NEW,
+        OrderStatus.DECLINED,
+        frozenset({OWNER, MANAGER}),
         effect=PaymentEffect.CANCEL,
     ),
     "photo": Transition(
-        OrderStatus.ACCEPTED, OrderStatus.AWAITING_PHOTO,
+        OrderStatus.ACCEPTED,
+        OrderStatus.AWAITING_PHOTO,
         frozenset({OWNER, MANAGER, FLORIST}),
     ),
     "send_photo": Transition(
-        OrderStatus.AWAITING_PHOTO, OrderStatus.PHOTO_SENT,
-        frozenset({OWNER, MANAGER, FLORIST}), requires_photo=True,
+        OrderStatus.AWAITING_PHOTO,
+        OrderStatus.PHOTO_SENT,
+        frozenset({OWNER, MANAGER, FLORIST}),
+        requires_photo=True,
     ),
     "approve": Transition(
-        OrderStatus.PHOTO_SENT, OrderStatus.APPROVED, frozenset({OWNER, MANAGER}),
+        OrderStatus.PHOTO_SENT,
+        OrderStatus.APPROVED,
+        frozenset({OWNER, MANAGER}),
     ),
     "dispatch": Transition(
-        OrderStatus.APPROVED, OrderStatus.OUT_FOR_DELIVERY,
+        OrderStatus.APPROVED,
+        OrderStatus.OUT_FOR_DELIVERY,
         frozenset({OWNER, MANAGER, RIDER}),
+        also_from=frozenset(
+            {OrderStatus.ACCEPTED, OrderStatus.AWAITING_PHOTO, OrderStatus.PHOTO_SENT}
+        ),
     ),
     "deliver": Transition(
-        OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED,
+        OrderStatus.OUT_FOR_DELIVERY,
+        OrderStatus.DELIVERED,
         frozenset({OWNER, MANAGER, RIDER}),
     ),
 }
@@ -120,7 +136,7 @@ def resolve(
         raise TransitionError("forbidden", "System transition.")
     if role not in t.roles:
         raise TransitionError("forbidden", "Not allowed for this role.")
-    if current != t.source:
+    if current != t.source and current not in t.also_from:
         raise TransitionError(
             "invalid_state",
             f"Cannot '{action}' an order in state {current} (needs {t.source}).",

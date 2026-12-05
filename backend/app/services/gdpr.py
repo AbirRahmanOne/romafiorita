@@ -64,8 +64,12 @@ async def export_customer(session: AsyncSession, email: str) -> dict[str, Any] |
                 "total_cents": o.total_cents,
                 "card_message": o.card_message,
                 "items": [
-                    {"name": i.name_snapshot, "tier": i.tier_snapshot,
-                     "quantity": i.quantity, "unit_price_cents": i.unit_price_cents}
+                    {
+                        "name": i.name_snapshot,
+                        "tier": i.tier_snapshot,
+                        "quantity": i.quantity,
+                        "unit_price_cents": i.unit_price_cents,
+                    }
                     for i in o.items
                 ],
             }

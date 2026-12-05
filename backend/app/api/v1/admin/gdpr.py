@@ -28,9 +28,7 @@ async def export(
     return GdprExportResponse(**data)
 
 
-@router.post(
-    "/delete", response_model=GdprDeleteResponse, dependencies=[_owner, _csrf]
-)
+@router.post("/delete", response_model=GdprDeleteResponse, dependencies=[_owner, _csrf])
 async def delete(
     body: GdprDeleteRequest, session: AsyncSession = Depends(get_session)
 ) -> GdprDeleteResponse:

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
@@ -29,14 +29,15 @@ async def list_staff(
 async def create_staff(
     data: StaffCreate, session: AsyncSession = Depends(get_session)
 ) -> StaffRead:
-    exists = await session.scalar(select(Staff.id).where(Staff.email == data.email))
+    email = data.email.lower()  # login looks emails up lower-cased
+    exists = await session.scalar(select(Staff.id).where(Staff.email == email))
     if exists is not None:
         raise HTTPException(
             status_code=409,
             detail={"code": "email_taken", "message": "Email already in use."},
         )
     staff = Staff(
-        email=data.email,
+        email=email,
         name=data.name,
         role=data.role,
         hashed_password=hash_password(data.password),
@@ -63,5 +64,21 @@ async def update_staff(
         staff.hashed_password = hash_password(fields.pop("password"))
     for key, value in fields.items():
         setattr(staff, key, value)
+    # Never leave the shop without an active owner (nobody could manage staff again).
+    await session.flush()
+    owners = await session.scalar(
+        select(func.count())
+        .select_from(Staff)
+        .where(Staff.role == StaffRole.OWNER, Staff.is_active.is_(True))
+    )
+    if not owners:
+        await session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "last_owner",
+                "message": "At least one active owner is required.",
+            },
+        )
     await session.commit()
     return StaffRead.model_validate(staff)

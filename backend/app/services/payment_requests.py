@@ -2,7 +2,7 @@
 
 Admin creates a request → the server computes the total and creates an order in
 PAYMENT_REQUESTED with a 32-byte token (hash stored). The buyer pays via the
-public link (captured immediately), moving the order into ACCEPTED.
+public link (captured immediately), moving the order into APPROVED.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from app.models import (
     Customer,
     DeliveryType,
     Order,
-    OrderEvent,
     OrderItem,
     OrderStatus,
     Payment,
@@ -31,6 +30,7 @@ from app.notifications.service import notify_order
 from app.notifications.templates import NotificationKind
 from app.payments import PaymentIntent, PaymentProvider
 from app.schemas import CustomItem, PaymentRequestCreate, PaymentRequestUpdate
+from app.services.payment_events import apply_request_paid
 
 
 class PaymentRequestError(Exception):
@@ -83,7 +83,7 @@ async def create(
             phone=data.whatsapp,
             locale=data.locale,
         ),
-        delivery_type=DeliveryType.ROME_SAME_DAY,  # custom orders: arranged manually
+        delivery_type=DeliveryType.STANDARD,  # custom orders: arranged manually
         subtotal_cents=subtotal,
         total_cents=amount,
         card_message=data.card_message,
@@ -136,9 +136,9 @@ async def update(
             "not_editable", "A paid or cancelled request can't be edited.", 409
         )
     fields = data.model_dump(exclude_unset=True)
-    items = data.items if data.items is not None else [
-        CustomItem(**i) for i in pr.items
-    ]
+    items = (
+        data.items if data.items is not None else [CustomItem(**i) for i in pr.items]
+    )
     for key, value in fields.items():
         if key == "items":
             pr.items = [i.model_dump() for i in data.items or []]
@@ -231,34 +231,31 @@ async def pay(
         raise PaymentRequestError("not_payable", "This request can't be paid.", 409)
 
     order = pr.order
-    intent = provider.create_intent(
+    intent = await provider.create_intent(
         amount_cents=pr.amount_cents,
         currency="EUR",
         manual_capture=False,  # custom orders capture immediately
         metadata={"order_id": str(order.id), "order_number": order.number},
+        idempotency_key=f"pr-{pr.id}-{pr.amount_cents}",  # retries reuse the intent
     )
-    session.add(
-        Payment(
+    payment = await session.scalar(
+        select(Payment).where(Payment.stripe_payment_intent_id == intent.id)
+    )
+    if payment is None:
+        payment = Payment(
             order_id=order.id,
             stripe_payment_intent_id=intent.id,
             amount_cents=pr.amount_cents,
-            status=PaymentStatus.CAPTURED,
+            status=PaymentStatus.PENDING,
         )
-    )
-    pr.status = PaymentRequestStatus.PAID
-    prev = order.status
-    order.status = OrderStatus.ACCEPTED
-    session.add(
-        OrderEvent(
-            order_id=order.id,
-            actor="system",
-            from_status=prev,
-            to_status=OrderStatus.ACCEPTED,
-            note="payment request paid",
-        )
+        session.add(payment)
+    # Mock captures at once; real Stripe finishes via payment_intent.succeeded.
+    paid = intent.status == "captured" and await apply_request_paid(
+        session, order, payment
     )
     await session.commit()
-    await notify_order(order, NotificationKind.PAYMENT_RECEIVED)
+    if paid:
+        await notify_order(order, NotificationKind.PAYMENT_RECEIVED)
     return intent
 
 
@@ -290,9 +287,7 @@ async def list_requests(
     return list(result.all())
 
 
-async def get_with_order(
-    session: AsyncSession, pr_id: int
-) -> PaymentRequest | None:
+async def get_with_order(session: AsyncSession, pr_id: int) -> PaymentRequest | None:
     return await session.scalar(
         select(PaymentRequest)
         .where(PaymentRequest.id == pr_id)

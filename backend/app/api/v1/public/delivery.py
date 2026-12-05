@@ -1,75 +1,87 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import get_session
 from app.deps import rate_limit
 from app.domain import delivery
+from app.domain.delivery import DeliveryTypeCode, Shift
+from app.repositories import areas as area_repo
+from app.repositories import slots as slot_repo
 from app.schemas import (
-    DeliveryCheckResponse,
-    DeliveryFees,
-    SlotListResponse,
-    SlotRead,
+    DeliveryAreaListResponse,
+    DeliveryAreaRead,
+    DeliveryAvailability,
+    MidnightAvailability,
+    ShiftAvailability,
 )
+from app.services import settings as settings_svc
 
 router = APIRouter(prefix="/v1/delivery", tags=["delivery"])
 
 
-def _reject_invalid_postcode() -> HTTPException:
-    return HTTPException(
-        status_code=422,
-        detail={
-            "code": "invalid_postcode",
-            "message": "Not a valid Italian postcode (CAP).",
-        },
-    )
-
-
-def _fees() -> DeliveryFees:
-    return DeliveryFees(
-        standard_cents=0,
-        window_cents=delivery.WINDOW_FEE_CENTS,
-        exact_cents=delivery.EXACT_FEE_CENTS,
+@router.get(
+    "/areas", response_model=DeliveryAreaListResponse, operation_id="deliveryAreas"
+)
+async def areas(
+    session: AsyncSession = Depends(get_session),
+) -> DeliveryAreaListResponse:
+    """Active Rome delivery areas, in display order."""
+    rows = await area_repo.list_areas(session)
+    return DeliveryAreaListResponse(
+        items=[DeliveryAreaRead.model_validate(a) for a in rows]
     )
 
 
 @router.get(
-    "/check",
-    response_model=DeliveryCheckResponse,
-    operation_id="checkDelivery",
+    "/availability",
+    response_model=DeliveryAvailability,
+    operation_id="deliveryAvailability",
     dependencies=[Depends(rate_limit("delivery_check", limit=60))],
 )
-async def check(
-    postcode: str,
+async def availability(
     date_: date | None = Query(default=None, alias="date"),
-) -> DeliveryCheckResponse:
-    zone = delivery.zone_for(postcode)
-    if zone is None:
-        raise _reject_invalid_postcode()
-    day = date_ or datetime.now(delivery.ROME_TZ).date()
-    is_rome = zone is delivery.Zone.ROME
-    cutoff = delivery.same_day_cutoff(day).isoformat() if is_rome else None
-    return DeliveryCheckResponse(
-        zone=zone.value,
-        types=[t.value for t in delivery.delivery_types(zone)],
-        fees=_fees(),
-        cutoff=cutoff,
-    )
+    session: AsyncSession = Depends(get_session),
+) -> DeliveryAvailability:
+    """What can be booked on a Rome date: each standard shift + the midnight run."""
+    now = datetime.now(UTC)
+    day = date_ or now.astimezone(delivery.ROME_TZ).date()
+    cfg = settings_svc.delivery_config(await settings_svc.get_settings(session))
+    taken = await slot_repo.held(session, day)
 
+    def status(dtype: DeliveryTypeCode, shift: Shift | None) -> tuple[bool, bool]:
+        full = taken.get(delivery.bucket(dtype, shift), 0) >= delivery.capacity(
+            cfg, dtype, shift
+        )
+        closed = delivery.unavailable_reason(cfg, dtype, day, shift, now) is not None
+        return not (full or closed), full
 
-@router.get("/slots", response_model=SlotListResponse, operation_id="deliverySlots")
-async def slots(
-    postcode: str,
-    date_: date | None = Query(default=None, alias="date"),
-) -> SlotListResponse:
-    zone = delivery.zone_for(postcode)
-    if zone is None:
-        raise _reject_invalid_postcode()
-    if zone is not delivery.Zone.ROME:
-        return SlotListResponse(slots=[])  # national = courier, date only
-    day = date_ or datetime.now(delivery.ROME_TZ).date()
-    generated = delivery.generate_slots(day, datetime.now(UTC))
-    return SlotListResponse(
-        slots=[
-            SlotRead(time=s.time, iso=s.iso, available=s.available) for s in generated
-        ]
+    shifts = []
+    for code, s in cfg.shifts.items():
+        available, full = status(DeliveryTypeCode.STANDARD, code)
+        shifts.append(
+            ShiftAvailability(
+                code=code.value,
+                start=s.start.strftime("%H:%M"),
+                end=s.end.strftime("%H:%M"),
+                fee_cents=s.fee_cents,
+                available=available,
+                full=full,
+                order_by=delivery.deadline(cfg, DeliveryTypeCode.STANDARD, day, code),
+            )
+        )
+    m_available, m_full = status(DeliveryTypeCode.MIDNIGHT, None)
+    return DeliveryAvailability(
+        date=day,
+        blocked=day.isoformat() in cfg.blocked_dates,
+        shifts=shifts,
+        midnight=MidnightAvailability(
+            fee_cents=cfg.midnight_fee_cents,
+            at=delivery.midnight_at(day),
+            night_of=day - timedelta(days=1),
+            available=m_available,
+            full=m_full,
+            order_by=delivery.deadline(cfg, DeliveryTypeCode.MIDNIGHT, day, None),
+        ),
     )

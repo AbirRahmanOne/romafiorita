@@ -11,9 +11,7 @@ from datetime import UTC, datetime
 
 # Attributes present on every LogRecord; anything else is treated as a custom
 # field and included in the JSON output.
-_STD = set(
-    logging.makeLogRecord({}).__dict__
-) | {"message", "asctime", "taskName"}
+_STD = set(logging.makeLogRecord({}).__dict__) | {"message", "asctime", "taskName"}
 
 
 class JsonFormatter(logging.Formatter):

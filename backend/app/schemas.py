@@ -1,6 +1,14 @@
 import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.models import ProductTier, StaffRole
 
@@ -46,6 +54,7 @@ class ProductRead(BaseModel):
     subtitle: str | None = None
     occasion: str | None = None
     category: str | None = None
+    flower_type: str | None = None
     tags: list[str] = []
     images: list[str] = []
     variants: list[VariantRead]
@@ -86,6 +95,7 @@ class VariantCreate(BaseModel):
     description_en: str | None = None
     images: list[str] = []
     is_default: bool = False
+    is_active: bool = True
     same_day: bool = True
     exact_time: bool = True
     stock: int | None = Field(default=None, ge=0)
@@ -99,36 +109,137 @@ class ProductCreate(BaseModel):
     subtitle_en: str | None = None
     occasion: str | None = None
     category: str | None = None
+    flower_type: str | None = None
     tags: list[str] = []
     images: list[str] = []
     is_active: bool = True
     variants: list[VariantCreate] = Field(min_length=1)
 
 
+class AdminVariantRead(BaseModel):
+    id: str  # sku
+    tier: ProductTier
+    price_cents: int
+    description_it: str | None
+    description_en: str | None
+    images: list[str]
+    is_active: bool
+    is_default: bool
+    same_day: bool
+    exact_time: bool
+    stock: int | None
+
+
+class AdminProductRead(BaseModel):
+    slug: str
+    name_it: str
+    name_en: str
+    subtitle_it: str | None
+    subtitle_en: str | None
+    occasion: str | None
+    category: str | None
+    flower_type: str | None
+    tags: list[str]
+    images: list[str]
+    is_active: bool
+    variants: list[AdminVariantRead]
+
+
+class AdminProductListResponse(BaseModel):
+    items: list[AdminProductRead]
+
+
+class ProductPatch(BaseModel):
+    """Partial update. ``variants`` upserts by tier (others are left untouched)."""
+
+    name_it: str | None = Field(default=None, min_length=1)
+    name_en: str | None = Field(default=None, min_length=1)
+    subtitle_it: str | None = None
+    subtitle_en: str | None = None
+    occasion: str | None = None
+    category: str | None = None
+    flower_type: str | None = None
+    tags: list[str] | None = None
+    images: list[str] | None = None
+    is_active: bool | None = None
+    variants: list[VariantCreate] | None = None
+
+
 # --- Delivery ------------------------------------------------------------
 
 
-class DeliveryFees(BaseModel):
-    standard_cents: int
-    window_cents: int
-    exact_cents: int
+DeliveryTypeIn = Literal["standard", "midnight"]
+ShiftIn = Literal["MORNING", "EVENING"]
+_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+_SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+Postcode = Annotated[str, StringConstraints(pattern=r"^\d{5}$")]
 
 
-class DeliveryCheckResponse(BaseModel):
-    zone: str  # ROME | NATIONAL
-    types: list[str]
-    fees: DeliveryFees
-    cutoff: str | None
+class DeliveryAreaRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    slug: str
+    name_it: str
+    name_en: str
+    postcodes: list[str]
 
 
-class SlotRead(BaseModel):
-    time: str
-    iso: str
+class DeliveryAreaListResponse(BaseModel):
+    items: list[DeliveryAreaRead]
+
+
+class AdminDeliveryAreaRead(DeliveryAreaRead):
+    id: int
+    active: bool
+    sort_order: int
+
+
+class AdminDeliveryAreaList(BaseModel):
+    items: list[AdminDeliveryAreaRead]
+
+
+class DeliveryAreaCreate(BaseModel):
+    slug: str = Field(pattern=_SLUG, max_length=64)
+    name_it: str = Field(min_length=1, max_length=128)
+    name_en: str = Field(min_length=1, max_length=128)
+    active: bool = True
+    sort_order: int = 0
+    postcodes: list[Postcode] = []
+
+
+class DeliveryAreaUpdate(BaseModel):
+    slug: str | None = Field(default=None, pattern=_SLUG, max_length=64)
+    name_it: str | None = Field(default=None, min_length=1, max_length=128)
+    name_en: str | None = Field(default=None, min_length=1, max_length=128)
+    active: bool | None = None
+    sort_order: int | None = None
+    postcodes: list[Postcode] | None = None
+
+
+class ShiftAvailability(BaseModel):
+    code: ShiftIn
+    start: str  # HH:MM Europe/Rome
+    end: str
+    fee_cents: int
     available: bool
+    full: bool  # capacity reached (vs. closed by cut-off / blocked date)
+    order_by: datetime.datetime  # cut-off for this shift, Rome offset
 
 
-class SlotListResponse(BaseModel):
-    slots: list[SlotRead]
+class MidnightAvailability(BaseModel):
+    fee_cents: int
+    at: datetime.datetime  # 00:00 at the start of the chosen date, Rome offset
+    night_of: datetime.date  # the evening before: "night between night_of and date"
+    available: bool
+    full: bool
+    order_by: datetime.datetime
+
+
+class DeliveryAvailability(BaseModel):
+    date: datetime.date
+    blocked: bool
+    shifts: list[ShiftAvailability]
+    midnight: MidnightAvailability
 
 
 # --- Cart / quote --------------------------------------------------------
@@ -142,9 +253,8 @@ class CartItem(BaseModel):
 
 class CartQuoteRequest(BaseModel):
     items: list[CartItem] = Field(min_length=1)
-    postcode: str | None = None
-    date: datetime.date | None = None
-    delivery_type: str = "standard"
+    delivery_type: DeliveryTypeIn = "standard"
+    delivery_shift: ShiftIn | None = None  # standard: prices the chosen shift
 
 
 class CartQuoteResponse(BaseModel):
@@ -173,12 +283,15 @@ class RecipientIn(BaseModel):
     cap: str = Field(pattern=r"^\d{5}$")
     city: str = Field(min_length=1, max_length=128)
     address_type: str = Field(default="HOME", max_length=32)
+    notes: str | None = Field(default=None, max_length=500)  # buzzer, floor, apt
 
 
 class CheckoutRequest(BaseModel):
     items: list[CartItem] = Field(min_length=1)
-    delivery_type: str = "standard"
-    delivery_slot: str | None = None  # ISO datetime for Rome window/exact
+    area: str = Field(min_length=1, max_length=64)  # delivery area slug
+    delivery_type: DeliveryTypeIn = "standard"
+    delivery_date: datetime.date  # Rome date (midnight = 00:00 at its start)
+    delivery_shift: ShiftIn | None = None  # required for standard
     sender: SenderIn
     recipient: RecipientIn
     card_message: str | None = Field(default=None, max_length=300)
@@ -222,11 +335,20 @@ class TrackResponse(BaseModel):
 # --- Admin orders --------------------------------------------------------
 
 
+class OrderAddon(BaseModel):
+    code: str
+    name: str
+    price_cents: int
+
+
 class AdminOrderItem(BaseModel):
     name: str
     tier: str | None
     quantity: int
     unit_price_cents: int
+    slug: str | None = None
+    image: str | None = None  # ordered tier's photo, else the product's first
+    addons: list[OrderAddon] = []
 
 
 class OrderEventRead(BaseModel):
@@ -246,9 +368,16 @@ class AdminOrderRead(BaseModel):
     recipient_name: str | None
     recipient_address: str | None
     recipient_cap: str | None
-    delivery_type: str
+    recipient_city: str | None = None
+    recipient_phone: str | None = None
+    recipient_notes: str | None = None
+    recipient_address_type: str | None = None
+    delivery_type: str  # STANDARD | EXACT_MIDNIGHT
+    delivery_shift: str | None  # MORNING | EVENING | MIDNIGHT
+    delivery_area: str | None
     delivery_date: datetime.date | None
     slot_start: datetime.datetime | None
+    slot_end: datetime.datetime | None
     total_cents: int
     currency: str
     card_message: str | None
@@ -380,47 +509,62 @@ class BusinessIdentity(BaseModel):
     pec: str | None = None
     phone: str | None = None
     whatsapp: str | None = None
-
-
-class ZoneSetting(BaseModel):
-    name: str
-    type: str
-    fee_cents: int
-
-
-class SlotPricing(BaseModel):
-    window_cents: int
-    exact_cents: int
+    email: str | None = None
 
 
 class Cutoffs(BaseModel):
-    rome_hour: int
-    suburbs_hour: int
+    rome_hour: int = Field(ge=0, le=23)  # same-day cut-off (placeholder 14)
+
+
+class ShiftSetting(BaseModel):
+    start: str = Field(pattern=_HHMM)
+    end: str = Field(pattern=_HHMM)
+    fee_cents: int = Field(ge=0)  # 0 allowed
+    capacity: int = Field(ge=0, le=500)  # deliveries per shift per day
+
+    @model_validator(mode="after")
+    def _check_span(self) -> "ShiftSetting":
+        if self.start >= self.end:  # HH:MM sorts lexically
+            raise ValueError("start must be earlier than end")
+        return self
+
+
+class Shifts(BaseModel):
+    MORNING: ShiftSetting
+    EVENING: ShiftSetting
+
+
+class MidnightSetting(BaseModel):
+    fee_cents: int = Field(ge=0)
+    capacity: int = Field(ge=0, le=500)  # max deliveries per night
+
+
+class DeliverySettings(BaseModel):
+    shifts: Shifts
+    midnight: MidnightSetting
+
+
+_DATE = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 
 
 class SettingsRead(BaseModel):
-    zones: list[ZoneSetting]
-    slot_pricing: SlotPricing
     cutoffs: Cutoffs
     blocked_dates: list[str]
-    daily_capacity: int
+    delivery: DeliverySettings
     notification_recipients: list[str]
     business: BusinessIdentity
 
 
 class PublicSettings(BaseModel):
-    zones: list[ZoneSetting]
-    slot_pricing: SlotPricing
     cutoffs: Cutoffs
     blocked_dates: list[str]
+    delivery: DeliverySettings
 
 
 class SettingsUpdate(BaseModel):
-    zones: list[ZoneSetting] | None = None
-    slot_pricing: SlotPricing | None = None
     cutoffs: Cutoffs | None = None
-    blocked_dates: list[str] | None = None
-    daily_capacity: int | None = Field(default=None, ge=0)
+    blocked_dates: list[_DATE] | None = None
+    delivery: DeliverySettings | None = None
     notification_recipients: list[str] | None = None
     business: BusinessIdentity | None = None
 
@@ -558,6 +702,11 @@ class DashboardOrder(BaseModel):
     number: str
     status: str
     recipient_name: str | None
+    product: str | None = None
+    delivery_date: datetime.date | None
+    delivery_type: str
+    delivery_shift: str | None
+    delivery_area: str | None
     slot_start: datetime.datetime | None
     total_cents: int
     bouquet_photo: str | None
@@ -613,3 +762,75 @@ class SeoInsights(BaseModel):
     landing: list[dict[str, object]] = []
     keywords: list[dict[str, object]] = []
     connected: bool = False
+
+
+# --- Customer accounts (storefront) --------------------------------------
+
+
+class AccountRegister(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    country: str | None = Field(default=None, min_length=2, max_length=2)
+    locale: str = Field(default="it", pattern="^(it|en)$")
+
+
+class AccountLogin(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AccountForgot(BaseModel):
+    email: EmailStr
+
+
+class AccountReset(BaseModel):
+    token: str = Field(min_length=1, max_length=2048)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class AccountMe(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str | None
+    email: str | None
+    phone: str | None
+    country: str | None
+    locale: str
+
+
+class AccountOrderRead(BaseModel):
+    number: str
+    status: str
+    created_at: datetime.datetime
+    delivery_slot: str | None
+    total_cents: int
+    currency: str
+    items: list[TrackItem]
+
+
+class AccountOrderList(BaseModel):
+    items: list[AccountOrderRead]
+
+
+# --- Admin customers ------------------------------------------------------
+
+
+class AdminCustomer(BaseModel):
+    name: str | None
+    email: str | None
+    phone: str | None
+    country: str | None
+    locale: str
+    has_account: bool
+    orders: int
+    spent_cents: int
+    last_order_at: datetime.datetime | None
+    joined_at: datetime.datetime
+
+
+class AdminCustomerList(BaseModel):
+    items: list[AdminCustomer]
+    total: int
+    accounts: int
