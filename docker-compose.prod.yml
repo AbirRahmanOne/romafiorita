@@ -79,6 +79,7 @@ services:
       API_DOMAIN: ${API_DOMAIN:-api.romafiorita.com}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/certs:/certs:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [api]

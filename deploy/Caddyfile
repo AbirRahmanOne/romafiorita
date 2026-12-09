@@ -1,6 +1,7 @@
-# Automatic HTTPS (Let's Encrypt). DNS for the domain must point straight at the
-# Lightsail static IP (Cloudflare: DNS only / grey cloud).
+# HTTPS via Cloudflare Origin Certificate (proxy ON / orange cloud, SSL Full (strict)).
+# Cert files exist only on the server in deploy/certs/ (never committed).
 {$API_DOMAIN} {
+	tls /certs/origin.pem /certs/origin.key
 	encode gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
