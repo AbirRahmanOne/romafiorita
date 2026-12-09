@@ -19,7 +19,57 @@ Tests / checks: `pytest`, `ruff check .`, `mypy app`.
 Regenerate the client schema after API changes: `python -m scripts.export_openapi`
 (commit `openapi.json`; `test_openapi_snapshot` fails on unintended drift).
 
-## Deploy (Render, Frankfurt)
+## Deploy (AWS Lightsail, Frankfurt) — current
+
+One instance runs everything: `docker-compose.prod.yml` = Caddy (auto-HTTPS) → API +
+arq worker + Postgres 16 + Redis. Only ports 80/443 are published. Each `up` runs the
+`migrate` service (`alembic upgrade head` + `scripts.create_owner`) before the API starts.
+
+### First deploy
+
+1. **Lightsail → Create instance:** Frankfurt (`eu-central-1`), Linux / Ubuntu 24.04 LTS,
+   **$12 plan (2 GB)**. Enable **automatic snapshots**.
+2. **Networking:** create + attach a **static IP**. IPv4 firewall: allow only 22, 80, 443
+   (TCP) — remove everything else.
+3. **DNS (Cloudflare):** `A api` → static IP, **DNS only (grey cloud)** so Caddy can get the
+   Let's Encrypt certificate and sees real client IPs.
+4. **On the server:**
+   ```bash
+   sudo apt update && sudo apt -y upgrade
+   curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker ubuntu  # re-login
+   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile \
+     && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   sudo apt -y install unattended-upgrades
+   git clone <repo> ~/romafiorita && cd ~/romafiorita
+   cp .env.prod.example .env.prod && chmod 600 .env.prod   # fill it in (openssl rand -hex 32)
+   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+   ```
+5. **Backups:** `crontab -e` → line from the top of `deploy/backup.sh`. Run it once by hand
+   and check `~/backups/`.
+6. **Check:** `https://api.romafiorita.com/readyz` → `{"status":"ready"}`; sign in at
+   `admin.romafiorita.com`; then blank `BOOTSTRAP_OWNER_PASSWORD` in `.env.prod`.
+7. **Frontends:** same as Render step 6 below.
+
+### Everyday
+
+```bash
+C="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+git pull && $C up -d --build        # deploy (migrations run first)
+$C ps                                # status
+$C logs -f api worker                # logs
+$C exec api python seed.py           # sample products (testing)
+$C exec postgres psql -U romafiorita # DB shell
+```
+
+**Rollback:** `git checkout <previous sha> && $C up -d --build`. Migrations are not
+reverted automatically — `$C run --rm migrate alembic downgrade -1` only with approval,
+after a backup.
+
+**Restore:** `$C exec -T postgres pg_restore -U romafiorita -d romafiorita --clean <
+~/backups/romafiorita-YYYY-MM-DD.dump`, or restore a Lightsail snapshot to a new instance
+and move the static IP.
+
+## Deploy (Render, Frankfurt) — alternative
 
 Blueprint = `render.yaml` (API web + arq worker + Postgres 16 + Redis). The API
 `preDeployCommand` runs `alembic upgrade head` then `python -m scripts.create_owner`.

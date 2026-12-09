@@ -109,7 +109,17 @@ def stripe_error_response(exc: stripe.StripeError) -> tuple[int, str, str]:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Roma Fiorita API", version="0.1.0", lifespan=lifespan)
+    # Interactive docs only in dev: prod shouldn't publish a map of the admin API
+    # (the frontend client is generated from the committed openapi.json).
+    docs = settings.is_dev
+    app = FastAPI(
+        title="Roma Fiorita API",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
 
     app.add_middleware(
         CORSMiddleware,

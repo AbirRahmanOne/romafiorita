@@ -1,0 +1,92 @@
+# Production stack for one AWS Lightsail instance (Frankfurt): Caddy (TLS) → API,
+# arq worker, Postgres 16, Redis. Only Caddy publishes ports (80/443).
+#
+#   cp .env.prod.example .env.prod   # fill in, never commit
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#
+# Each `up` re-runs `migrate` (alembic upgrade head + first OWNER) before the API starts.
+# Full steps: docs/runbook.md → Deploy (AWS Lightsail).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }  # bounded logs on a 60 GB disk
+
+x-app: &app
+  build: ./backend
+  image: romafiorita-api
+  env_file: .env.prod
+  environment:
+    ENVIRONMENT: production
+    DATABASE_URL: postgresql+asyncpg://romafiorita:${POSTGRES_PASSWORD:?set in .env.prod}@postgres:5432/romafiorita
+    REDIS_URL: redis://redis:6379/0
+  restart: unless-stopped
+  logging: *logging
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: romafiorita
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.prod}
+      POSTGRES_DB: romafiorita
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U romafiorita"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]  # queued arq jobs survive restarts
+    volumes:
+      - redisdata:/data
+    restart: unless-stopped
+    logging: *logging
+
+  migrate:
+    <<: *app
+    command: sh -c "alembic upgrade head && python -m scripts.create_owner"
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    # Only Caddy can reach the API (no published port), so trusting its forwarded
+    # headers is safe: real client IP for rate limits + https scheme.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+
+  worker:
+    <<: *app
+    command: arq app.workers.arq.WorkerSettings
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-api.romafiorita.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

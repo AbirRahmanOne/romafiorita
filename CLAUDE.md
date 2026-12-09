@@ -29,7 +29,9 @@ docker-compose.yml   Postgres 16 + Redis + api, for local dev.
 - **Services (planned, later phases):** Resend (React Email) from `ordini@romafiorita.com`;
   Cloudflare R2 for images; SSE + Web Push for admin alerts; GA4 on storefront. Stripe
   payments are **deferred** (not in this version).
-- **Hosting:** API + Postgres + Redis on Render, Frankfurt. Local dev: docker-compose
+- **Hosting:** API + worker + Postgres + Redis on one AWS Lightsail instance, Frankfurt
+  (`docker-compose.prod.yml` + Caddy; `docs/runbook.md`). `render.yaml` kept as the
+  managed alternative. Local dev: docker-compose
   (Postgres + Redis). Frontend hosting is managed in its own repo.
 
 ## Domains
