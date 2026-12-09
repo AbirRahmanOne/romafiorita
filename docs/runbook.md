@@ -31,8 +31,10 @@ arq worker + Postgres 16 + Redis. Only ports 80/443 are published. Each `up` run
    **$12 plan (2 GB)**. Enable **automatic snapshots**.
 2. **Networking:** create + attach a **static IP**. IPv4 firewall: allow only 22, 80, 443
    (TCP) — remove everything else.
-3. **DNS (Cloudflare):** `A api` → static IP, **DNS only (grey cloud)** so Caddy can get the
-   Let's Encrypt certificate and sees real client IPs.
+3. **DNS (Cloudflare):** `A api` → static IP, **Proxied (orange cloud)**. SSL/TLS mode
+   **Full (strict)**. Create an **Origin Certificate** (SSL/TLS → Origin Server, PEM) and
+   save it on the server as `deploy/certs/origin.pem` + `deploy/certs/origin.key`
+   (`chmod 600` the key; never commit — gitignored). Caddy won't start without them.
 4. **On the server:**
    ```bash
    sudo apt update && sudo apt -y upgrade

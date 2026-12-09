@@ -45,3 +45,6 @@ __pycache__/
 *.log
 npm-debug.log*
 pnpm-debug.log*
+
+# Cloudflare Origin Certificate (server only)
+deploy/certs/
